@@ -18,8 +18,8 @@ function shouldSkip(argv) {
     if (hasIgnoreFlag(argv)) {
         return true;
     }
-    // `check` reports the CLI version itself, so it runs on an outdated CLI.
-    return !argv.length || argv[0] === 'check'
+    // `check` reports the CLI version itself and `update-project` only edits a zip, so both run on an outdated CLI.
+    return !argv.length || argv[0] === 'check' || argv[0] === 'update-project'
         || argv.some(a => a === '-h' || a === '--help' || a === '--version');
 }
 

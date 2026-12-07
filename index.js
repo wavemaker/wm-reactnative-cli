@@ -13,6 +13,7 @@ const pkg = require('./package.json');
 const { canDoAndroidBuild, canDoIosBuild, showConfirmation } = require('./src/requirements');
 const { ensureRequiredVersion, isInteractive } = require('./src/required-version');
 const { checkProjectCompatibility } = require('./src/project-compatibility');
+const { updateProjectZip } = require('./src/project-update');
 // update-notifier >= 6 is ESM-only; a dynamic import() works from CommonJS on every Node version
 // (a require() throws ERR_REQUIRE_ESM before Node 22.12).
 import('update-notifier').then(({ default: updateNotifier }) => {
@@ -392,6 +393,34 @@ return require('yargs')
     }, async (args) => {
         await checkProjectCompatibility(args.src, { interactive: isInteractive() });
     })
+    .command('update-project [src]', 'change the project type (AI / Classic), Node version and/or platform version inside a project .zip (rewritten in place, original kept as a backup)', (yargs) => {
+        yargs.positional('src', {
+            describe: 'Project export .zip (contains pom.xml and ui-build.js)',
+            type: 'string'
+        }).option('projectType', {
+            describe: 'project type to set (NPM_PACKAGE_SCOPE in ui-build.js: ai = @wavemaker-ai, classic = @wavemaker)',
+            choices: ['ai', 'classic'],
+            coerce: value => (typeof value === 'string' ? value.toLowerCase() : value),
+            type: 'string'
+        }).option('nodeVersion', {
+            describe: 'Node version to set in ui-build.js (nodeMinVersion; nodeMaxVersion becomes <major>.<minor>.999999)',
+            type: 'string'
+        }).option('platformVersion', {
+            describe: 'platform version to set in pom.xml (wavemaker.app.runtime.ui.version): a version or a dist-tag such as latest',
+            type: 'string'
+        }).option('yes', {
+            alias: 'y',
+            describe: 'apply without asking for confirmation',
+            default: false,
+            type: 'boolean'
+        });
+    }, (args) => updateProjectZip(args.src, {
+        projectType: args.projectType,
+        nodeVersion: args.nodeVersion,
+        platformVersion: args.platformVersion,
+        yes: args.yes,
+        interactive: isInteractive()
+    }))
     .option('ignoreUpgrade', {
         describe: 'Skip the required CLI upgrade check and run the command on the installed version.',
         default: false,
