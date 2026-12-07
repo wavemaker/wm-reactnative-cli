@@ -11,7 +11,8 @@ const { runWeb } = require('./src/web-preview-launcher');
 const { runMetroWebPreview } = require('./src/metro-web-preview-launcher');
 const pkg = require('./package.json');
 const { canDoAndroidBuild, canDoIosBuild, showConfirmation } = require('./src/requirements');
-const { ensureRequiredVersion } = require('./src/required-version');
+const { ensureRequiredVersion, isInteractive } = require('./src/required-version');
+const { checkProjectCompatibility } = require('./src/project-compatibility');
 // update-notifier >= 6 is ESM-only; a dynamic import() works from CommonJS on every Node version
 // (a require() throws ERR_REQUIRE_ESM before Node 22.12).
 import('update-notifier').then(({ default: updateNotifier }) => {
@@ -381,6 +382,15 @@ return require('yargs')
         const totalCount = calculateTotalSteps(previewSteps);
         overallProgressBar.setTotal(totalCount);
         sync(args.previewUrl, args.clean, args.useProxy);
+    })
+    .command('check [src]', 'check that this machine (CLI, Node, JDK, Xcode) is compatible with a project', (yargs) => {
+        yargs.positional('src', {
+            describe: 'WaveMaker project folder (contains pom.xml)',
+            default: '.',
+            type: 'string'
+        });
+    }, async (args) => {
+        await checkProjectCompatibility(args.src, { interactive: isInteractive() });
     })
     .option('ignoreUpgrade', {
         describe: 'Skip the required CLI upgrade check and run the command on the installed version.',

@@ -18,18 +18,26 @@ function shouldSkip(argv) {
     if (hasIgnoreFlag(argv)) {
         return true;
     }
-    return !argv.length || argv.some(a => a === '-h' || a === '--help' || a === '--version');
+    // `check` reports the CLI version itself, so it runs on an outdated CLI.
+    return !argv.length || argv[0] === 'check'
+        || argv.some(a => a === '-h' || a === '--help' || a === '--version');
 }
 
-async function fetchRequiredVersion() {
+// All dist-tags of this package ({ latest, required, ... }), or null when npm can't be reached.
+async function fetchDistTags() {
     try {
         const url = `${REGISTRY}/-/package/${pkg.name.replace('/', '%2f')}/dist-tags`;
         const res = await axios.get(url, { timeout: LOOKUP_TIMEOUT_MS });
-        const version = res.data && res.data[REQUIRED_DIST_TAG];
-        return semver.valid(version) ? version : null;
+        return res.data && typeof res.data === 'object' ? res.data : null;
     } catch (e) {
         return null;
     }
+}
+
+async function fetchRequiredVersion() {
+    const tags = await fetchDistTags();
+    const version = tags && tags[REQUIRED_DIST_TAG];
+    return semver.valid(version) ? version : null;
 }
 
 function isInteractive() {
@@ -131,5 +139,8 @@ async function ensureRequiredVersion(argv = process.argv.slice(2)) {
 
 module.exports = {
     ensureRequiredVersion,
+    fetchDistTags,
+    upgradeTo,
+    isInteractive,
     REQUIRED_DIST_TAG
 };

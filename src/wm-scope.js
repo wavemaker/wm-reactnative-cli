@@ -40,13 +40,20 @@ function readScopeFromNodeModules(dir) {
         fs.existsSync(path.join(dir, 'node_modules', scope, 'app-rn-runtime')) && scope));
 }
 
-function getProjectScope(projectDir) {
+// NPM_PACKAGE_SCOPE declared in the project's ui-build.js, or null (no file / no declaration). No logging.
+function readDeclaredScope(projectDir) {
     const file = path.join(projectDir, UI_BUILD_FILE);
     const match = fs.existsSync(file)
         && fs.readFileSync(file, { encoding: 'utf-8' }).match(UI_BUILD_SCOPE_PATTERN);
-    if (match) {
-        logger.info({ label: loggerLabel, message: `using ${match[1]} packages, as declared in ${file}.` });
-        return match[1];
+    return match ? match[1] : null;
+}
+
+function getProjectScope(projectDir) {
+    const file = path.join(projectDir, UI_BUILD_FILE);
+    const scope = readDeclaredScope(projectDir);
+    if (scope) {
+        logger.info({ label: loggerLabel, message: `using ${scope} packages, as declared in ${file}.` });
+        return scope;
     }
     logger.warn({ label: loggerLabel, message: `no NPM_PACKAGE_SCOPE found in ${file}, using ${DEFAULT_SCOPE}.` });
     return DEFAULT_SCOPE;
@@ -59,6 +66,8 @@ function getAppScope(appDir) {
 module.exports = {
     SCOPES,
     DEFAULT_SCOPE,
+    UI_BUILD_FILE,
+    readDeclaredScope,
     getProjectScope,
     getAppScope
 };
