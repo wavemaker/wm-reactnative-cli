@@ -12,6 +12,7 @@ const { runMetroWebPreview } = require('./src/metro-web-preview-launcher');
 const pkg = require('./package.json');
 const { canDoAndroidBuild, canDoIosBuild, showConfirmation } = require('./src/requirements');
 const { ensureRequiredVersion, isInteractive } = require('./src/required-version');
+const { isMenuRequest, showMenu } = require('./src/cli-menu');
 const { checkProjectCompatibility } = require('./src/project-compatibility');
 const { updateProjectZip } = require('./src/project-update');
 const { isPreviewUrl, downloadPreviewProject } = require('./src/preview-project');
@@ -48,7 +49,7 @@ async function handleDeprecatedCommands(args) {
     sync(args.previewUrl, args.clean, args.useProxy);
 }
 
-function runCli() {
+function buildCli() {
 return require('yargs')
     .command('build', 'build the project to generate android and ios folders', yargs => {
             yargs.command('android [src] [options]', 'build for android', yargs => {
@@ -438,11 +439,15 @@ return require('yargs')
     })
     .middleware(telemetry.start)
     .help('h')
-    .alias('h', 'help').argv;
+    .alias('h', 'help');
 }
 
-ensureRequiredVersion().then(proceed => {
-    if (proceed) {
-        runCli();
-    }
-});
+if (isMenuRequest(process.argv.slice(2))) {
+    showMenu({ showHelp: () => buildCli().showHelp('log') });
+} else {
+    ensureRequiredVersion().then(proceed => {
+        if (proceed) {
+            buildCli().argv;
+        }
+    });
+}
