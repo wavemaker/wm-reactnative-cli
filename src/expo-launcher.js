@@ -318,6 +318,11 @@ function getWmProjectDir(projectDir) {
     return `${projectDir}/src/main/webapp`;
 }
 
+// Folder under ~/.wm-reactnative-cli/wm-projects where a preview's project is downloaded.
+function getLocalProjectDir(projectName) {
+    return `${global.rootDir}/wm-projects/${projectName.replace(/\s+/g, '_').replace(/\(/g, '_').replace(/\)/g, '_')}`;
+}
+
 async function getAppName(previewUrl) {
     return (await axios.get(`${previewUrl}/wm_rn_config.json`)).data.name;
 }
@@ -337,7 +342,7 @@ async function setup(previewUrl, _clean, authToken) {
     taskLogger.start(previewSteps[0].start);
     taskLogger.incrementProgress(0.5);
     const projectName = await getProjectName(previewUrl);
-    const projectDir = `${global.rootDir}/wm-projects/${projectName.replace(/\s+/g, '_').replace(/\(/g, '_').replace(/\)/g, '_')}`;
+    const projectDir = getLocalProjectDir(projectName);
     if (isWindowsOS()) {
         try {
             windowsPreviewDir = await getDestPathForWindows('preview', projectDir);
@@ -590,6 +595,8 @@ module.exports = {
     },
     extendWebPreview: (overrides) => Object.assign(hooks, overrides),
     getWmProjectDir: getWmProjectDir,
+    getProjectName: getProjectName,
+    getLocalProjectDir: getLocalProjectDir,
     getExpoProjectDir: getExpoProjectDir,
     runExpo: runExpo,
     runAndroid: (previewUrl, clean) => runNative(previewUrl, 'android', clean),

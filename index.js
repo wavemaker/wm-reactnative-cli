@@ -14,6 +14,7 @@ const { canDoAndroidBuild, canDoIosBuild, showConfirmation } = require('./src/re
 const { ensureRequiredVersion, isInteractive } = require('./src/required-version');
 const { checkProjectCompatibility } = require('./src/project-compatibility');
 const { updateProjectZip } = require('./src/project-update');
+const { isPreviewUrl, downloadPreviewProject } = require('./src/preview-project');
 // update-notifier >= 6 is ESM-only; a dynamic import() works from CommonJS on every Node version
 // (a require() throws ERR_REQUIRE_ESM before Node 22.12).
 import('update-notifier').then(({ default: updateNotifier }) => {
@@ -386,12 +387,20 @@ return require('yargs')
     })
     .command('check [src]', 'check that this machine (CLI, Node, JDK, Xcode) is compatible with a project', (yargs) => {
         yargs.positional('src', {
-            describe: 'WaveMaker project folder (contains pom.xml)',
+            describe: 'WaveMaker project folder (contains pom.xml), or a preview URL to download the project from',
             default: '.',
             type: 'string'
         });
     }, async (args) => {
-        await checkProjectCompatibility(args.src, { interactive: isInteractive() });
+        let projectDir = args.src;
+        if (isPreviewUrl(projectDir)) {
+            projectDir = await downloadPreviewProject(projectDir);
+            if (!projectDir) {
+                process.exitCode = 1;
+                return;
+            }
+        }
+        await checkProjectCompatibility(projectDir, { interactive: isInteractive() });
     })
     .command('update-project [src]', 'change the project type (AI / Classic), Node version and/or platform version inside a project .zip (rewritten in place, original kept as a backup)', (yargs) => {
         yargs.positional('src', {
