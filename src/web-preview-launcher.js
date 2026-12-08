@@ -572,7 +572,7 @@ async function runWeb(previewUrl, clean, authToken) {
                         }).catch((code) => {
                             logger.error({
                                 label: loggerLabel,
-                                message: `Expo web server exited unexpectedly with code ${code}.`
+                                message: `Expo web server exited unexpectedly: ${code}`
                             });
                         });
                         return waitForPort(webPreviewPort).catch((err) => {

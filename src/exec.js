@@ -7,10 +7,37 @@ function isErrorWithoutWarning(v) {
     return lowerV.includes("error") && (!lowerV.includes("warning") && !lowerV.includes("warn"));
 }
 
+class ExecError extends Error {
+    constructor(command, code, stderr) {
+        const lines = stderr.length > 4 ? [stderr[0], '…', ...stderr.slice(-2)] : stderr;
+        const tail = lines.join(' | ');
+        super(`${command} exited with code ${code}${tail ? `: ${tail}` : ''}`);
+        this.name = 'ExecError';
+        this.command = command;
+        this.code = code;
+        this.stderr = stderr;
+    }
+    toString() {
+        return this.message;
+    }
+}
+
+function describeCommand(cmd, args, options) {
+    const name = cmd.substr(cmd.lastIndexOf('/') + 1);
+    if (!args || !args.length) {
+        return name;
+    }
+    if (options && options.log === false) {
+        return /^[a-z][a-z-]*$/.test(args[0]) ? `${name} ${args[0]}` : name;
+    }
+    return `${name} ${args.join(' ')}`;
+}
+
 class OutputPipe {
     constructor(bufferSize, log, loggerLabel) {
         this.output = '';
         this.content = [];
+        this.errorLines = [];
         this.bufferSize = bufferSize || 100;
         this.logOutput = (log !== false);
         this.loggerLabel = loggerLabel;
@@ -24,6 +51,12 @@ class OutputPipe {
                     this.content.shift();
                 }
                 this.content.push(v);
+                if (isErrorType && v.trim()) {
+                    if (this.errorLines.length >= this.bufferSize) {
+                        this.errorLines.shift();
+                    }
+                    this.errorLines.push(v.trim());
+                }
             } else {
                 reminder = v;
             }
@@ -68,7 +101,7 @@ module.exports = {
                 if (code == 0) {
                     resolve(outputPipe.content);
                 } else {
-                    reject(code);
+                    reject(new ExecError(describeCommand(cmd, args, options), code, outputPipe.errorLines));
                 }
             });
         });

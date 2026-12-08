@@ -19,31 +19,29 @@ const {androidBuildSteps} = require('./custom-logger/steps');
 
  const loggerLabel = 'Generating ipa file';
 
+async function findXcodeApp() {
+    try {
+        const developerDir = (await exec('xcode-select', ['-p'], {log: false})).join('').trim();
+        const app = developerDir.match(/^(.*?\.app)(\/|$)/);
+        if (app && fs.existsSync(app[1])) {
+            return app[1];
+        }
+    } catch (e) {
+        null;
+    }
+    return fs.existsSync('/Applications/Xcode.app') ? '/Applications/Xcode.app' : null;
+}
+
 async function importCertToKeyChain(keychainName, certificate, certificatePassword) {
-    await exec('security', ['create-keychain', '-p', keychainName, keychainName], {log: false});
-    await exec('security', ['unlock-keychain', '-p', keychainName, keychainName], {log: false});
-    await exec('security', ['set-keychain-settings', '-t', '3600', keychainName], {log: false});
-    let keychains = await exec('security', ['list-keychains', '-d', 'user'], {log: false});
-    keychains = keychains.map(k => k.replace(/[\"\s]+/g, '')).filter(k => k !== '');
-    await exec('security', ['list-keychains', '-d', 'user', '-s', keychainName, ...keychains], {log: false});
-    await exec('security',
-        ['import',
-        certificate,
-        '-k', keychainName,
-        '-P', certificatePassword,
-        '-T', '/usr/bin/codesign',
-        '-T', '/usr/bin/productsign',
-        '-T', '/usr/bin/productbuild',
-        '-T', '/Applications/Xcode.app'], {log: false});
-    await exec('security', ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign', '-s', '-k', keychainName, keychainName], {log: false});
     logger.info({
         label: loggerLabel,
-        message: `Cerificate at (${certificate}) imported in (${keychainName})`
+        message: `Importing the signing certificate into a temporary keychain (${keychainName})`
     });
-    let signingDetails = await exec('security', ['find-identity', '-v', '-p', 'codesigning'], {log: false});
-    console.log(signingDetails);
-    return async () => {
-        keychains = keychains.map(k => k.replace(/[\"\s]+/g, ''));
+    taskLogger.info('Importing the signing certificate into a temporary keychain');
+    let keychains = (await exec('security', ['list-keychains', '-d', 'user'], {log: false}))
+        .map(k => k.replace(/[\"\s]+/g, '')).filter(k => k !== '');
+    await exec('security', ['create-keychain', '-p', keychainName, keychainName], {log: false});
+    const removeKeyChain = async () => {
         await exec('security', ['list-keychains', '-d', 'user', '-s', ...keychains], {log: false});
         await deleteKeyChain(keychainName);
         logger.info({
@@ -51,6 +49,38 @@ async function importCertToKeyChain(keychainName, certificate, certificatePasswo
             message: `removed keychain (${keychainName}).`
         });
     };
+    try {
+        await exec('security', ['unlock-keychain', '-p', keychainName, keychainName], {log: false});
+        await exec('security', ['set-keychain-settings', '-t', '3600', keychainName], {log: false});
+        await exec('security', ['list-keychains', '-d', 'user', '-s', keychainName, ...keychains], {log: false});
+        const trustedApps = ['/usr/bin/codesign', '/usr/bin/productsign', '/usr/bin/productbuild'];
+        const xcodeApp = await findXcodeApp();
+        if (xcodeApp) {
+            trustedApps.push(xcodeApp);
+        } else {
+            logger.warn({
+                label: loggerLabel,
+                message: 'Xcode app not found (xcode-select -p); the certificate is imported for codesign only.'
+            });
+        }
+        await exec('security',
+            ['import',
+            certificate,
+            '-k', keychainName,
+            '-P', certificatePassword,
+            ...trustedApps.flatMap(app => ['-T', app])], {log: false});
+        await exec('security', ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign', '-s', '-k', keychainName, keychainName], {log: false});
+    } catch (e) {
+        await removeKeyChain().catch(() => {});
+        throw new Error(`Could not import the signing certificate (${certificate}) into a keychain. ${(e && e.message) || e}`);
+    }
+    logger.info({
+        label: loggerLabel,
+        message: `Cerificate at (${certificate}) imported in (${keychainName})`
+    });
+    let signingDetails = await exec('security', ['find-identity', '-v', '-p', 'codesigning'], {log: false});
+    console.log(signingDetails);
+    return removeKeyChain;
 }
 
 async function deleteKeyChain(keychainName) {
@@ -195,7 +225,15 @@ async function invokeiosBuild(args) {
             message: `copied provisionalFile (${provisionalFile}).`
         });
         taskLogger.info(`copied provisionalFile (${provisionalFile}).`);
-        const removeKeyChain = await importCertToKeyChain(keychainName, certificate, certificatePassword);
+        let removeKeyChain;
+        try {
+            removeKeyChain = await importCertToKeyChain(keychainName, certificate, certificatePassword);
+        } catch (e) {
+            return {
+                success: false,
+                errors: [e.message]
+            };
+        }
         
         // Extract code signing identity from the keychain after importing
         let codeSignIdentity;
