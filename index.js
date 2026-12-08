@@ -49,10 +49,41 @@ async function handleDeprecatedCommands(args) {
     sync(args.previewUrl, args.clean, args.useProxy);
 }
 
+// The command list shown by `--help`, one line per runnable command with its arguments. The yargs commands below are
+// hidden from that list (description false) because yargs can't show a parent's subcommand arguments on one line.
+const COMMAND_HELP = [
+    ['build android [src]', 'build an Android apk/aab from the exported project (.zip or folder)'],
+    ['build ios [src]', 'build an iOS ipa from the exported project (.zip or folder)'],
+    ['eject expo [src] [dest]', 'turn the Expo project in [src] into a plain React Native project in [dest]'],
+    ['prepare expo [src] [dest]', 'generate the native android / ios folders of [src] in [dest]'],
+    ['embed android [src]', 'embed the app into an existing native Android app (--modulePath)'],
+    ['embed ios [src]', 'embed the app into an existing native iOS app (--modulePath)'],
+    ['run web-preview <previewUrl>', 'run a Studio preview in the web browser'],
+    ['sync [previewUrl]', 'generate the Expo app for a Studio preview and keep it in sync'],
+    ['check [src]', 'check this machine (CLI, Node, JDK, Xcode) against a project folder or preview URL'],
+    ['update-project [src]', 'change project type, Node or platform version in a project .zip (keeps a backup)']
+];
+
+function commandListHelp() {
+    const width = Math.max(...COMMAND_HELP.map(([cmd]) => cmd.length)) + 2;
+    return COMMAND_HELP.map(([cmd, desc]) => `  $0 ${cmd.padEnd(width)}${desc}`).join('\n');
+}
+
+// Usage line + description for a top-level command's own --help, since it is hidden from the list.
+function commandUsage(cmd) {
+    const [usage, desc] = COMMAND_HELP.find(([c]) => c === cmd);
+    return `$0 ${usage}\n\n${desc}`;
+}
+
 function buildCli() {
 return require('yargs')
-    .command('build', 'build the project to generate android and ios folders', yargs => {
-            yargs.command('android [src] [options]', 'build for android', yargs => {
+    // Name the command after the package's bin, not the path it was started from (e.g. `node <dir>/wm-reactnative-cli`).
+    .scriptName(Object.keys(pkg.bin)[0])
+    .usage(`$0 <command> [arguments] [options]\n\nCommands:\n${commandListHelp()}`)
+    .epilog('Run $0 <command> --help to see its arguments and options.')
+    .wrap(Math.min(120, require('yargs').terminalWidth()))
+    .command('build', false, yargs => {
+            yargs.command('android [src] [options]', 'build an Android apk/aab from [src] (.zip or folder)', yargs => {
                 yargs.option('appId', {
                     alias: 'appId',
                     describe: 'unique application identifier',
@@ -104,7 +135,7 @@ return require('yargs')
                 overallProgressBar.setTotal(totalCount);
                 build(args);
             })
-            .command('ios [src] [options]', 'build for iOS', yargs => {
+            .command('ios [src] [options]', 'build an iOS ipa from [src] (.zip or folder)', yargs => {
                 yargs.option('ic', {
                     alias: 'iCertificate',
                     describe: '(iOS) path of p12 certificate to use',
@@ -135,7 +166,7 @@ return require('yargs')
                 build(args)
             })
             yargs.positional('src', {
-                describe: 'path of rn project',
+                describe: 'exported React Native project: the .zip downloaded from Studio, or its extracted folder (has wm_rn_config.json)',
                 default: './',
                 type: 'string',
                 normalize: true
@@ -184,17 +215,16 @@ return require('yargs')
             });
     })
     .command('eject expo [src] [dest]',
-        'Removes Expo and generate pure react native project.',
+        false,
         yargs => {
-            yargs.positional('src', {
-                describe: 'path of React Native project',
+            yargs.usage(commandUsage('eject expo [src] [dest]')).positional('src', {
+                describe: 'exported React Native project: the .zip downloaded from Studio, or its extracted folder (has wm_rn_config.json)',
                 default: './',
                 type: 'string',
                 normalize: true
             })
-            .option('dest', {
-                alias: 'dest',
-                describe: 'dest folder where the react native project will be extracted to',
+            .positional('dest', {
+                describe: 'folder to create the native project in',
                 type: 'string'
             })
         },
@@ -202,26 +232,25 @@ return require('yargs')
             ejectProject(args);
     }).command(
         'prepare expo [src] [dest]',
-        'Prepare Expo and generate RN native project.',
+        false,
         (yargs) => {
           yargs
+            .usage(commandUsage('prepare expo [src] [dest]'))
             .positional('src', {
-              describe: 'path of React Native project',
+              describe: 'exported React Native project: the .zip downloaded from Studio, or its extracted folder (has wm_rn_config.json)',
               default: './',
               type: 'string',
               normalize: true,
             })
-            .option('dest', {
-              alias: 'dest',
-              describe:
-                'dest folder where the react native project will be extracted to',
+            .positional('dest', {
+              describe: 'folder to create the native project in',
               type: 'string',
             });
         },
         async (args) => {
             prepareProject(args);
         }
-      ).command('embed', '',
+      ).command('embed', false,
         yargs => {
             yargs.command('android [src]',
                 'Embed React Native project with Native Android project',
@@ -236,7 +265,7 @@ return require('yargs')
                 args.platform = 'ios';
                 return embed(args);
             }).positional('src', {
-                describe: 'path of React Native project',
+                describe: 'exported React Native project: the .zip downloaded from Studio, or its extracted folder (has wm_rn_config.json)',
                 default: './',
                 type: 'string',
                 normalize: true
@@ -253,9 +282,9 @@ return require('yargs')
                 requiresArg: true
             });
         }
-    ).command('run', '', (yargs) => {
+    ).command('run', false, (yargs) => {
         yargs.command('expo <previewUrl>',
-            'Embed React Native project with Native Android project',
+            'no longer supported, use sync <previewUrl>',
             yargs => {
                 yargs.option('web', {
                     describe: 'If set to true then web will be started.',
@@ -271,7 +300,7 @@ return require('yargs')
                 // }
                 // runExpo(args.previewUrl, args.web, args.clean)
         }).command('web-preview <previewUrl>',
-            'launches React Native app in web browser.',
+            'build the app from <previewUrl> and open it in the web browser',
             yargs => {
                 yargs.option('proxyHost', {
                     describe: 'If provided, this will be used as the host name to the proxy server. By default, ip address is used as host name.'
@@ -317,7 +346,7 @@ return require('yargs')
                     runWeb(args.previewUrl, args.clean, authToken, args.proxyHost, args.basePath);
                 }
         }).command('android <previewUrl>',
-            'launches React Native app in a Android device.',
+            'no longer supported, use sync <previewUrl>',
             yargs => {},
             async (args) => {
                 console.log(`Command run android is no longer supported, instead use sync command`);
@@ -329,7 +358,7 @@ return require('yargs')
                 //     runAndroid(args.previewUrl, args.clean);
                 // }
         }).command('ios <previewUrl>',
-            'launches React Native app in a iOS device.',
+            'no longer supported, use sync <previewUrl>',
             yargs => {},
             async (args) => {
                 console.log(`Command run ios is no longer supported, instead use sync command`);
@@ -341,7 +370,7 @@ return require('yargs')
                 //     runIos(args.previewUrl, args.clean);
                 // }
         }).positional('previewUrl', {
-            describe: 'Pereview Url of the React Native app.',
+            describe: 'Studio preview URL of the app (https://.../run-xxxx/<app>)',
             type: 'string'
         }).option('clean', {
             describe: 'If set to true then all existing folders are removed.',
@@ -349,9 +378,9 @@ return require('yargs')
             type: 'boolean'
         });
     })
-    .command('sync [previewUrl]', '', (yargs) => {
-        yargs.positional('previewUrl', {
-            describe: 'Pereview Url of the React Native app.',
+    .command('sync [previewUrl]', false, (yargs) => {
+        yargs.usage(commandUsage('sync [previewUrl]')).positional('previewUrl', {
+            describe: 'Studio preview URL of the app (https://.../run-xxxx/<app>)',
             type: 'string'
         }).option('useProxy', {
             describe: 'If set to true then all preview requests are routed through a internal proxy server.',
@@ -386,8 +415,8 @@ return require('yargs')
         overallProgressBar.setTotal(totalCount);
         sync(args.previewUrl, args.clean, args.useProxy);
     })
-    .command('check [src]', 'check that this machine (CLI, Node, JDK, Xcode) is compatible with a project', (yargs) => {
-        yargs.positional('src', {
+    .command('check [src]', false, (yargs) => {
+        yargs.usage(commandUsage('check [src]')).positional('src', {
             describe: 'WaveMaker project folder (contains pom.xml), or a preview URL to download the project from',
             default: '.',
             type: 'string'
@@ -403,8 +432,8 @@ return require('yargs')
         }
         await checkProjectCompatibility(projectDir, { interactive: isInteractive() });
     })
-    .command('update-project [src]', 'change the project type (AI / Classic), Node version and/or platform version inside a project .zip (rewritten in place, original kept as a backup)', (yargs) => {
-        yargs.positional('src', {
+    .command('update-project [src]', false, (yargs) => {
+        yargs.usage(commandUsage('update-project [src]')).positional('src', {
             describe: 'Project export .zip (contains pom.xml and ui-build.js)',
             type: 'string'
         }).option('projectType', {
