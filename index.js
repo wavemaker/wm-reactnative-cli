@@ -81,7 +81,7 @@ return require('yargs')
     .scriptName(Object.keys(pkg.bin)[0])
     .usage(`$0 <command> [arguments] [options]\n\nCommands:\n${commandListHelp()}`)
     .epilog('Run $0 <command> --help to see its arguments and options.')
-    .wrap(Math.min(120, require('yargs').terminalWidth()))
+    .wrap(require('yargs').terminalWidth() ? Math.min(120, require('yargs').terminalWidth()) : null)
     .command('build', false, yargs => {
             yargs.command('android [src] [options]', 'build an Android apk/aab from [src] (.zip or folder)', yargs => {
                 yargs.option('appId', {

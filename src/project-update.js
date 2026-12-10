@@ -1,15 +1,4 @@
-/**
- * "Update project": changes a WaveMaker project export (.zip) in place:
- *  - NPM_PACKAGE_SCOPE in ui-build.js (@wavemaker <-> @wavemaker-ai),
- *  - the Node version in ui-build.js (nodeMinVersion and every other mention of it; nodeMaxVersion becomes
- *    <major>.<minor>.999999, i.e. "any patch of that minor"), and
- *  - wavemaker.app.runtime.ui.version in pom.xml (e.g. to the latest published runtime of that scope).
- *
- * The zip is extracted to a temp folder, the two files are edited (only those lines change), the zip is rewritten
- * at the same path, and the original is kept next to it as <name>-backup-<timestamp>.zip.
- *
- * Entry point: updateProjectZip(zipPath, { scope, nodeVersion, runtimeVersion, yes, interactive }).
- */
+// update-project: edits the project type, Node version and platform version inside a project export (.zip).
 const fs = require('fs-extra');
 const os = require('os');
 const path = require('path');
@@ -17,21 +6,15 @@ const chalk = require('chalk');
 const execa = require('execa');
 const extract = require('extract-zip');
 
-const { SCOPES, UI_BUILD_FILE, readDeclaredScope } = require('./wm-scope');
+const { SCOPES, UI_BUILD_FILE, UI_BUILD_SCOPE_PATTERN: SCOPE_LINE_PATTERN, NODE_MIN_PATTERN, NODE_MAX_PATTERN,
+    projectTypeName, readDeclaredScope } = require('./wm-scope');
+const { RUNTIME_VERSION_PATTERN, isValidRuntimeVersion } = require('./utils');
 const { askText, askChoice, askYesNo } = require('./ask');
 
 const POM_FILE = 'pom.xml';
-const RUNTIME_VERSION_PATTERN = /(<wavemaker.app.runtime.ui.version>)(.*?)(<\/wavemaker.app.runtime.ui.version>)/;
-const SCOPE_LINE_PATTERN = /(NPM_PACKAGE_SCOPE\s*=\s*['"])(@[a-z0-9][a-z0-9._~-]*)(['"])/;
-const NODE_MIN_PATTERN = /(nodeMinVersion\s*=\s*['"])([\d.]+)(['"])/;
-const NODE_MAX_PATTERN = /(nodeMaxVersion\s*=\s*['"])([\d.]+)(['"])/;
 const NODE_VERSION_FORMAT = /^\d+\.\d+\.\d+$/;
 // The runtime version in pom.xml is the version of these packages (CLI and Studio install them with it).
 const RUNTIME_PACKAGE = 'rn-codegen';
-
-// ----------------------------------------------------------------------------------------------------------------
-// npm lookups (use the user's npm config, so a private registry in .npmrc is honoured)
-// ----------------------------------------------------------------------------------------------------------------
 
 async function npmViewJson(args) {
     try {
@@ -48,12 +31,8 @@ function fetchPlatformTags(scope) {
 }
 
 async function platformVersionExists(scope, version) {
-    return !!(await npmViewJson([`${scope}/${RUNTIME_PACKAGE}@${version}`, 'version']));
+    return isValidRuntimeVersion(version) && !!(await npmViewJson([`${scope}/${RUNTIME_PACKAGE}@${version}`, 'version']));
 }
-
-// ----------------------------------------------------------------------------------------------------------------
-// Zip handling
-// ----------------------------------------------------------------------------------------------------------------
 
 // Folder (inside the extracted zip) that holds pom.xml: the zip root, or a single top-level folder.
 function findProjectRoot(extractDir) {
@@ -67,18 +46,15 @@ function findProjectRoot(extractDir) {
     return dirs.length === 1 ? dirs[0] : null;
 }
 
-/**
- * Writes the changed files back into a copy of the zip. On macOS/Linux only the changed entries are replaced
- * (`zip` updates them in place, everything else stays byte-identical); on Windows the zip is rebuilt with tar.
- */
+// Copy of the zip with the changed files: `zip` replaces only those entries; Windows rebuilds it with tar.
 async function writeZip(originalZip, extractDir, changedFiles, outZip) {
     if (process.platform === 'win32') {
-        await execa('tar', ['-a', '-c', '-f', outZip, '-C', extractDir, ...fs.readdirSync(extractDir)]);
+        await execa('tar', ['-a', '-c', '-f', outZip, '-C', extractDir, '--', ...fs.readdirSync(extractDir)]);
         return;
     }
     fs.copyFileSync(originalZip, outZip);
     const entries = changedFiles.map(f => path.relative(extractDir, f).split(path.sep).join('/'));
-    await execa('zip', ['-q', outZip, ...entries], { cwd: extractDir });
+    await execa('zip', ['-q', outZip, '--', ...entries], { cwd: extractDir });
 }
 
 function timestamp() {
@@ -87,20 +63,12 @@ function timestamp() {
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-// ----------------------------------------------------------------------------------------------------------------
-// Choosing the new values
-// ----------------------------------------------------------------------------------------------------------------
-
 function otherScope(scope) {
     return scope === SCOPES.AI ? SCOPES.CLASSIC : SCOPES.AI;
 }
 
 // --projectType values → package scope
 const PROJECT_TYPES = { ai: SCOPES.AI, classic: SCOPES.CLASSIC };
-
-function projectTypeName(scope) {
-    return scope === SCOPES.AI ? 'AI' : 'Classic';
-}
 
 async function chooseProjectType(current) {
     const target = otherScope(current);
@@ -146,14 +114,10 @@ function escapeRegExp(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * Sets the project's Node version in ui-build.js: nodeMaxVersion becomes <major>.<minor>.999999, then every
- * mention of the old version (nodeMinVersion, the "Please install and use Node Version x" message, ...) becomes
- * the new one. Returns { text, count } where count is how many mentions of the old version were replaced.
- */
+// nodeMaxVersion becomes <major>.<minor>.999999 and every mention of the old version becomes the new one.
 function setNodeVersion(uiBuild, oldVersion, newVersion) {
     const [major, minor] = newVersion.split('.');
-    let text = uiBuild.replace(NODE_MAX_PATTERN, `$1${major}.${minor}.999999$3`);
+    let text = uiBuild.replace(NODE_MAX_PATTERN, (m, pre, v, post) => `${pre}${major}.${minor}.999999${post}`);
     // whole versions only: 22.22.3 must not match inside 22.22.30 or 122.22.3
     const mention = new RegExp(`(?<![\\d.])${escapeRegExp(oldVersion)}(?![\\d])`, 'g');
     let count = 0;
@@ -185,10 +149,6 @@ async function chooseNodeVersion(current) {
     }
 }
 
-// ----------------------------------------------------------------------------------------------------------------
-// Main flow
-// ----------------------------------------------------------------------------------------------------------------
-
 async function askZipPath() {
     for (;;) {
         const typed = await askText('Project zip path:');
@@ -209,11 +169,7 @@ function fail(message) {
     return false;
 }
 
-/**
- * options.projectType (ai | classic) / options.nodeVersion / options.platformVersion: values to set (platformVersion may
- * be a dist-tag like "latest"); when missing and interactive, the user is asked. options.yes skips the final
- * confirmation. Resolves true when the zip was updated.
- */
+// Values missing from options are asked for when interactive. Resolves true when the zip was updated.
 async function updateProjectZip(zipPath, options = {}) {
     const interactive = !!options.interactive;
     if (!zipPath) {
@@ -321,7 +277,7 @@ async function updateProjectZip(zipPath, options = {}) {
         const changes = [];
         let newUiBuild = uiBuild;
         if (scope !== currentScope) {
-            newUiBuild = newUiBuild.replace(SCOPE_LINE_PATTERN, `$1${scope}$3`);
+            newUiBuild = newUiBuild.replace(SCOPE_LINE_PATTERN, (m, pre, v, post) => `${pre}${scope}${post}`);
             changes.push({
                 file: uiBuildFile,
                 label: `${UI_BUILD_FILE}  Project type       ${projectTypeName(currentScope)} → ${projectTypeName(scope)}`
@@ -356,13 +312,17 @@ async function updateProjectZip(zipPath, options = {}) {
             fs.writeFileSync(uiBuildFile, newUiBuild);
         }
         if (version !== currentVersion) {
-            fs.writeFileSync(pomFile, pom.replace(RUNTIME_VERSION_PATTERN, `$1${version}$3`));
+            fs.writeFileSync(pomFile, pom.replace(RUNTIME_VERSION_PATTERN, (m, pre, v, post) => `${pre}${version}${post}`));
         }
 
         // 6. write a new zip next to the temp files, keep a backup, then replace the original
         const outZip = path.join(tmp, 'updated.zip');
         await writeZip(zipPath, extractDir, [...new Set(changes.map(c => c.file))], outZip);
-        const backup = zipPath.replace(/\.zip$/i, `-backup-${timestamp()}.zip`);
+        const stamp = timestamp();
+        let backup = zipPath.replace(/\.zip$/i, `-backup-${stamp}.zip`);
+        for (let i = 2; fs.existsSync(backup); i++) {
+            backup = zipPath.replace(/\.zip$/i, `-backup-${stamp}-${i}.zip`);
+        }
         fs.copyFileSync(zipPath, backup);
         fs.copyFileSync(outZip, zipPath);
 

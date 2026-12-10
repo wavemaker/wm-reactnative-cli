@@ -1,10 +1,4 @@
-/**
- * "Check project compatibility": reads a WaveMaker React Native project (pom.xml + ui-build.js) and checks this
- * machine's toolchain (wm-reactnative-cli, Node, JDK, Xcode) against what that project's platform version needs.
- *
- * Entry point: checkProjectCompatibility(projectDir, { interactive }). Results are printed one by one as each check
- * finishes; when something is not compatible and the terminal is interactive, the user picks what to do next.
- */
+// check: compares this machine's toolchain (CLI, Node, JDK, Xcode) with what a project's platform version needs.
 const fs = require('fs-extra');
 const os = require('os');
 const path = require('path');
@@ -14,7 +8,8 @@ const execa = require('execa');
 const semver = require('semver');
 
 const pkg = require('../package.json');
-const { SCOPES, UI_BUILD_FILE, readDeclaredScope } = require('./wm-scope');
+const { SCOPES, UI_BUILD_FILE, NODE_MIN_PATTERN, NODE_MAX_PATTERN, projectTypeName, readDeclaredScope } = require('./wm-scope');
+const { readPomRuntimeVersion, isValidRuntimeVersion } = require('./utils');
 const { VERSIONS } = require('./requirements');
 const { fetchDistTags, upgradeTo, REQUIRED_DIST_TAG } = require('./required-version');
 const { askChoice } = require('./ask');
@@ -34,12 +29,12 @@ const ICONS = {
 const LABEL_WIDTH = 20;
 
 // Native toolchain each Expo SDK needs. The first entry whose `sdk` is <= the project's SDK applies.
-// SDK 56/57: Xcode 26.4+ and JDK 17 (docs.expo.dev, checked for Expo 57 / RN 0.86).
-// SDK 54/55: Xcode 16.1+ and JDK 17 (SDK 55's own minimum was not separately verified).
+// SDK 56/57: Xcode 26.4+, SDK 54/55: Xcode 16.1+ (docs.expo.dev). JDK: the CLI's own minimum.
+const JDK = semver.major(VERSIONS.JAVA);
 const EXPO_TOOLCHAIN = [
-    { sdk: 56, xcode: '26.4.0', jdk: 17 },
-    { sdk: 54, xcode: '16.1.0', jdk: 17 },
-    { sdk: 0, xcode: '15.0.0', jdk: 17 }
+    { sdk: 56, xcode: '26.4.0', jdk: JDK },
+    { sdk: 54, xcode: '16.1.0', jdk: JDK },
+    { sdk: 0, xcode: '15.0.0', jdk: JDK }
 ];
 
 // Folders where the CLI writes the generated app for a synced project; their package.json pins the Expo version.
@@ -51,28 +46,21 @@ function toolchainFor(expoVersion) {
     return EXPO_TOOLCHAIN.find(t => sdk >= t.sdk);
 }
 
-// ----------------------------------------------------------------------------------------------------------------
-// Reading the project
-// ----------------------------------------------------------------------------------------------------------------
-
 function readFileIfExists(file) {
     return fs.existsSync(file) ? fs.readFileSync(file, { encoding: 'utf-8' }) : null;
 }
 
 function readRuntimeVersion(projectDir) {
-    const pom = readFileIfExists(path.join(projectDir, 'pom.xml'));
-    const match = pom && pom.match(/<wavemaker.app.runtime.ui.version>(.*?)<\/wavemaker.app.runtime.ui.version>/);
-    return match ? match[1].trim() : null;
+    return readPomRuntimeVersion(readFileIfExists(path.join(projectDir, 'pom.xml')));
 }
 
-// ui-build.js restricts Node to [nodeMinVersion, nodeMaxVersion) - the same rule Studio's build enforces.
 function readNodeRange(projectDir) {
     const uiBuild = readFileIfExists(path.join(projectDir, UI_BUILD_FILE));
     if (!uiBuild) {
         return null;
     }
-    const min = (uiBuild.match(/nodeMinVersion\s*=\s*['"]([\d.]+)['"]/) || [])[1];
-    const max = (uiBuild.match(/nodeMaxVersion\s*=\s*['"]([\d.]+)['"]/) || [])[1];
+    const min = (uiBuild.match(NODE_MIN_PATTERN) || [])[2];
+    const max = (uiBuild.match(NODE_MAX_PATTERN) || [])[2];
     return min ? { min, max: max || null } : null;
 }
 
@@ -95,13 +83,10 @@ function expoFromPackageJson(file) {
     }
 }
 
-/**
- * Expo version the project builds with. Tries, in order:
- *  1. the generated app from an earlier sync / run (target/generated-*),
- *  2. rn-codegen already installed under target/codegen,
- *  3. the published rn-codegen for this runtime version (npm pack into a temp folder, ~8 MB).
- * Resolves with { version, source } or null.
- */
+// Expo version from the generated app, an installed rn-codegen, or the published rn-codegen (npm pack, ~8 MB).
+// Published lookups are cached so "Check again" doesn't download it again.
+const publishedExpoVersions = new Map();
+
 async function findExpoVersion(projectDir, scope, runtimeVersion, onProgress) {
     for (const dir of GENERATED_APP_DIRS) {
         const version = expoFromPackageJson(path.join(projectDir, 'target', dir, 'package.json'));
@@ -114,14 +99,21 @@ async function findExpoVersion(projectDir, scope, runtimeVersion, onProgress) {
     if (installedVersion) {
         return { version: installedVersion, source: `${scope}/rn-codegen (target/codegen)` };
     }
-    if (!runtimeVersion) {
+    if (!isValidRuntimeVersion(runtimeVersion)) {
         return null;
     }
     const spec = `${scope}/rn-codegen@${runtimeVersion}`;
+    if (!publishedExpoVersions.has(spec)) {
+        publishedExpoVersions.set(spec, await packExpoVersion(spec, onProgress));
+    }
+    return publishedExpoVersions.get(spec);
+}
+
+async function packExpoVersion(spec, onProgress) {
     onProgress && onProgress(`downloading ${spec}`);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-rn-check-'));
     try {
-        const { stdout } = await execa('npm', ['pack', spec, '--silent'], { cwd: tmp });
+        const { stdout } = await execa('npm', ['pack', spec, '--silent', '--ignore-scripts'], { cwd: tmp });
         const tgz = path.join(tmp, stdout.trim().split('\n').pop());
         await execa('tar', ['-xzf', tgz, '-C', tmp, `package/${CODEGEN_TEMPLATE_PACKAGE_JSON}`]);
         const version = expoFromPackageJson(path.join(tmp, 'package', CODEGEN_TEMPLATE_PACKAGE_JSON));
@@ -132,10 +124,6 @@ async function findExpoVersion(projectDir, scope, runtimeVersion, onProgress) {
         fs.removeSync(tmp);
     }
 }
-
-// ----------------------------------------------------------------------------------------------------------------
-// Machine checks. Each returns { status, value, detail?, fix?: string[], action? }.
-// ----------------------------------------------------------------------------------------------------------------
 
 async function run(cmd, args) {
     try {
@@ -198,21 +186,20 @@ async function checkJdk(toolchain) {
     const required = toolchain.jdk;
     const out = await run('java', ['-version']);
     const raw = out && (out.match(/version "([^"]+)"/) || [])[1];
-    const fix = await jdkFix(required);
     if (!raw) {
-        return { status: FAIL, value: 'not found', detail: `Android builds need JDK ${required}`, fix };
+        return { status: FAIL, value: 'not found', detail: `Android builds need JDK ${required}`, fix: await jdkFix(required) };
     }
     // "1.8.0_392" is Java 8, "17.0.18" is Java 17
     const parts = raw.split(/[._+-]/).map(Number);
     const major = parts[0] === 1 ? parts[1] : parts[0];
     if (major < required) {
-        return { status: FAIL, value: raw, detail: `Android builds need JDK ${required}`, fix };
+        return { status: FAIL, value: raw, detail: `Android builds need JDK ${required}`, fix: await jdkFix(required) };
     }
     if (!process.env.JAVA_HOME) {
-        return { status: WARN, value: raw, detail: 'JAVA_HOME is not set', fix };
+        return { status: WARN, value: raw, detail: 'JAVA_HOME is not set', fix: await jdkFix(required) };
     }
     if (major > required) {
-        return { status: WARN, value: raw, detail: `Expo Android builds are tested with JDK ${required}`, fix };
+        return { status: WARN, value: raw, detail: `Expo Android builds are tested with JDK ${required}`, fix: await jdkFix(required) };
     }
     return { status: PASS, value: raw, detail: `Android builds need JDK ${required}` };
 }
@@ -248,10 +235,6 @@ async function checkXcode(toolchain) {
     return { status: ok ? PASS : FAIL, value: raw, detail: `iOS builds need Xcode ${required.replace(/\.0$/, '')}+`, fix: ok ? null : fix };
 }
 
-// ----------------------------------------------------------------------------------------------------------------
-// Output
-// ----------------------------------------------------------------------------------------------------------------
-
 const live = () => !!process.stdout.isTTY;
 
 // Shows "… Checking X" while a check runs, then replaces that line with the result.
@@ -277,10 +260,6 @@ async function step(label, fn) {
     return { label, ...result };
 }
 
-// ----------------------------------------------------------------------------------------------------------------
-// Main flow
-// ----------------------------------------------------------------------------------------------------------------
-
 function isProjectDir(dir) {
     return !!dir && fs.existsSync(path.join(dir, 'pom.xml'));
 }
@@ -293,14 +272,19 @@ async function runChecks(projectDir) {
     const scope = declaredScope || SCOPES.CLASSIC;
     results.push(await step('Project type', async () => ({
         status: declaredScope ? PASS : WARN,
-        value: scope === SCOPES.AI ? 'AI' : 'Classic',
+        value: projectTypeName(scope),
         detail: declaredScope ? `${scope} (${UI_BUILD_FILE})` : `no NPM_PACKAGE_SCOPE in ${UI_BUILD_FILE}, assuming ${scope}`
     })));
 
     const runtimeVersion = readRuntimeVersion(projectDir);
-    results.push(await step('Platform version', async () => runtimeVersion
-        ? { status: PASS, value: runtimeVersion, detail: 'pom.xml' }
-        : { status: FAIL, value: 'not found', detail: 'no wavemaker.app.runtime.ui.version in pom.xml' }));
+    results.push(await step('Platform version', async () => {
+        if (!runtimeVersion) {
+            return { status: FAIL, value: 'not found', detail: 'no wavemaker.app.runtime.ui.version in pom.xml' };
+        }
+        return isValidRuntimeVersion(runtimeVersion)
+            ? { status: PASS, value: runtimeVersion, detail: 'pom.xml' }
+            : { status: FAIL, value: 'invalid', detail: 'wavemaker.app.runtime.ui.version in pom.xml is not a version' };
+    }));
 
     let expo = null;
     results.push(await step('Expo SDK', async progress => {
@@ -338,10 +322,7 @@ function printFixes(results) {
     console.log('');
 }
 
-/**
- * Runs the checks for projectDir and, when interactive and something needs attention, loops on a numbered menu:
- * show fixes / upgrade the CLI / check again / exit. Resolves with true when nothing failed.
- */
+// When interactive and something needs attention, loops on a menu. Resolves true when nothing failed.
 async function checkProjectCompatibility(projectDir, { interactive } = {}) {
     projectDir = path.resolve(projectDir);
     if (!isProjectDir(projectDir)) {
@@ -393,9 +374,7 @@ async function checkProjectCompatibility(projectDir, { interactive } = {}) {
     }
 }
 
-/**
- * Projects synced by the CLI (~/.wm-reactnative-cli/wm-projects/*), newest first.
- */
+// Projects synced by the CLI (~/.wm-reactnative-cli/wm-projects/*), newest first.
 function listSyncedProjects() {
     const root = path.join(global.rootDir || path.join(os.homedir(), '.wm-reactnative-cli'), 'wm-projects');
     if (!fs.existsSync(root)) {

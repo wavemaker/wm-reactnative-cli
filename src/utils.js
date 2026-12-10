@@ -6,6 +6,7 @@ const { URL } = require('url');
 const axios = require('axios');
 const path = require('path');
 const crypto = require('crypto');
+const semver = require('semver');
 const logger = require('./logger');
 const taskLogger = require('./custom-logger/task-logger').spinnerBar;
 const loggerLabel = 'wm-reactnative-cli';
@@ -46,9 +47,40 @@ async function readAndReplaceFileContent(path, writeFn) {
     });
 }
 
+const RUNTIME_VERSION_PATTERN = /(<wavemaker.app.runtime.ui.version>)(.*?)(<\/wavemaker.app.runtime.ui.version>)/;
+
+function readPomRuntimeVersion(pom) {
+    const match = pom && pom.match(RUNTIME_VERSION_PATTERN);
+    return match ? match[2].trim() : null;
+}
+
+// The version is put into npm specs (<scope>/rn-codegen@<version>); anything but a plain version could make npm
+// fetch and run code from elsewhere (git+..., file:, URLs).
+function isValidRuntimeVersion(version) {
+    return !!semver.valid(version);
+}
+
 function getUiVersion(projectDir) {
-    const pom = fs.readFileSync(`${projectDir}/pom.xml`, { encoding: 'utf-8' });
-    return (pom.match(/wavemaker.app.runtime.ui.version>(.*)<\/wavemaker.app.runtime.ui.version>/) || [])[1];
+    const version = readPomRuntimeVersion(fs.readFileSync(`${projectDir}/pom.xml`, { encoding: 'utf-8' }));
+    if (version && !isValidRuntimeVersion(version)) {
+        throw new Error(`wavemaker.app.runtime.ui.version "${version}" in pom.xml is not a version (e.g. 11.15.5).`);
+    }
+    return version;
+}
+
+// Folder under ~/.wm-reactnative-cli/wm-projects for a preview's project. The name comes from the preview server,
+// so path separators and "."/".." are replaced to keep the folder inside wm-projects.
+function getLocalProjectDir(projectName) {
+    const root = path.resolve(global.rootDir, 'wm-projects');
+    let name = String(projectName || '').replace(/[\s()/\\:]/g, '_');
+    if (!name || /^\.+$/.test(name)) {
+        name = name.replace(/\./g, '_') || '_';
+    }
+    const dir = path.join(root, name);
+    if (path.dirname(dir) !== root) {
+        throw new Error(`Invalid project name: ${projectName}`);
+    }
+    return dir;
 }
 
 function streamToString (stream) {
@@ -139,6 +171,10 @@ module.exports = {
     updateWmRNConfig: updateWmRNConfig,
     readAndReplaceFileContent: readAndReplaceFileContent,
     getUiVersion: getUiVersion,
+    readPomRuntimeVersion,
+    isValidRuntimeVersion,
+    getLocalProjectDir,
+    RUNTIME_VERSION_PATTERN,
     iterateFiles: iterateFiles,
     streamToString: streamToString,
     pipeRequestToUrl: pipeRequestToUrl,

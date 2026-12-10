@@ -9,7 +9,7 @@ const httpProxy = require('http-proxy');
 const {
     exec
 } = require('./exec');
-const { readAndReplaceFileContent, updateWmRNConfig, isWindowsOS, isExpoWebPreviewContainer, getDestPathForWindows, pipeRequestToUrl, getUiVersion } = require('./utils');
+const { readAndReplaceFileContent, updateWmRNConfig, isWindowsOS, isExpoWebPreviewContainer, getDestPathForWindows, pipeRequestToUrl, getUiVersion, getLocalProjectDir } = require('./utils');
 const telemetry = require('./telemetry');
 const crypto = require('crypto');
 const {VERSIONS, hasValidExpoVersion, EXPO_SDK_54_0_12, EXPO_SDK_56, MIN_RN_APP_SUPPORT_VERSION} = require('./requirements');
@@ -318,11 +318,6 @@ function getWmProjectDir(projectDir) {
     return `${projectDir}/src/main/webapp`;
 }
 
-// Folder under ~/.wm-reactnative-cli/wm-projects where a preview's project is downloaded.
-function getLocalProjectDir(projectName) {
-    return `${global.rootDir}/wm-projects/${projectName.replace(/\s+/g, '_').replace(/\(/g, '_').replace(/\)/g, '_')}`;
-}
-
 async function getAppName(previewUrl) {
     return (await axios.get(`${previewUrl}/wm_rn_config.json`)).data.name;
 }
@@ -596,7 +591,6 @@ module.exports = {
     extendWebPreview: (overrides) => Object.assign(hooks, overrides),
     getWmProjectDir: getWmProjectDir,
     getProjectName: getProjectName,
-    getLocalProjectDir: getLocalProjectDir,
     getExpoProjectDir: getExpoProjectDir,
     runExpo: runExpo,
     runAndroid: (previewUrl, clean) => runNative(previewUrl, 'android', clean),

@@ -1,7 +1,4 @@
-/**
- * Interactive `wm-reactnative --help`: a numbered menu of tasks. Only used when --help is the whole command line and
- * the terminal is interactive; `-h`, `<command> --help` and piped/CI runs keep the plain yargs help text.
- */
+// Interactive `wm-reactnative --help`: a numbered task menu. Only when --help is the whole command line in a terminal.
 const os = require('os');
 const path = require('path');
 const chalk = require('chalk');
@@ -12,6 +9,7 @@ const { isInteractive } = require('./required-version');
 const { checkProjectCompatibility, listSyncedProjects, isProjectDir } = require('./project-compatibility');
 const { updateProjectZip } = require('./project-update');
 const { isPreviewUrl, downloadPreviewProject } = require('./preview-project');
+const telemetry = require('./telemetry');
 
 const MAX_LISTED_PROJECTS = 9;
 
@@ -77,9 +75,7 @@ async function pickProject() {
     }
 }
 
-/**
- * Shows the menu and runs the chosen task. showHelp prints the regular yargs help.
- */
+// showHelp prints the regular yargs help.
 async function showMenu({ showHelp }) {
     console.log(`${chalk.bold('wm-reactnative')} ${chalk.dim(`v${pkg.version}`)}\n`);
     const tasks = [
@@ -87,6 +83,7 @@ async function showMenu({ showHelp }) {
             label: 'Check project compatibility',
             hint: 'CLI, Node, JDK, Xcode vs. the project\'s platform version',
             run: async () => {
+                telemetry.start({ _: ['check'] });
                 const dir = await pickProject();
                 if (dir) {
                     await checkProjectCompatibility(dir, { interactive: true });
@@ -96,7 +93,10 @@ async function showMenu({ showHelp }) {
         {
             label: 'Update project type / Node / platform version',
             hint: 'edits ui-build.js and pom.xml inside a project .zip',
-            run: async () => { await updateProjectZip(null, { interactive: true }); }
+            run: async () => {
+                telemetry.start({ _: ['update-project'] });
+                await updateProjectZip(null, { interactive: true });
+            }
         },
         { label: 'Show all commands and options', run: async () => showHelp() },
         { label: 'Exit', run: async () => {} }

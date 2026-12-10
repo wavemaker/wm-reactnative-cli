@@ -27,7 +27,7 @@ async function findXcodeApp() {
             return app[1];
         }
     } catch (e) {
-        null;
+        logger.debug({ label: loggerLabel, message: `xcode-select -p failed: ${e.message}` });
     }
     return fs.existsSync('/Applications/Xcode.app') ? '/Applications/Xcode.app' : null;
 }
@@ -71,7 +71,10 @@ async function importCertToKeyChain(keychainName, certificate, certificatePasswo
             ...trustedApps.flatMap(app => ['-T', app])], {log: false});
         await exec('security', ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign', '-s', '-k', keychainName, keychainName], {log: false});
     } catch (e) {
-        await removeKeyChain().catch(() => {});
+        await removeKeyChain().catch(err => logger.warn({
+            label: loggerLabel,
+            message: `Could not remove the temporary keychain (${keychainName}): ${err.message}`
+        }));
         throw new Error(`Could not import the signing certificate (${certificate}) into a keychain. ${(e && e.message) || e}`);
     }
     logger.info({

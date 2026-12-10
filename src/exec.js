@@ -22,15 +22,10 @@ class ExecError extends Error {
     }
 }
 
-function describeCommand(cmd, args, options) {
+// Program name and subcommand only: arguments can hold passwords and paths, and the message reaches telemetry.
+function describeCommand(cmd, args) {
     const name = cmd.substr(cmd.lastIndexOf('/') + 1);
-    if (!args || !args.length) {
-        return name;
-    }
-    if (options && options.log === false) {
-        return /^[a-z][a-z-]*$/.test(args[0]) ? `${name} ${args[0]}` : name;
-    }
-    return `${name} ${args.join(' ')}`;
+    return args && /^[a-z][a-z-]*$/.test(args[0]) ? `${name} ${args[0]}` : name;
 }
 
 class OutputPipe {
@@ -101,9 +96,11 @@ module.exports = {
                 if (code == 0) {
                     resolve(outputPipe.content);
                 } else {
-                    reject(new ExecError(describeCommand(cmd, args, options), code, outputPipe.errorLines));
+                    reject(new ExecError(describeCommand(cmd, args), code, outputPipe.errorLines));
                 }
             });
         });
-    }
+    },
+    ExecError,
+    describeCommand
 };

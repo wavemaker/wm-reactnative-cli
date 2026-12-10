@@ -1,16 +1,11 @@
-/**
- * Downloads the project behind a Studio preview URL, so local tools (e.g. the compatibility check) can read it.
- *
- * Uses the same folder and download path as `wm-reactnative sync` (~/.wm-reactnative-cli/wm-projects/<app>):
- * an earlier sync's folder is refreshed to the latest Studio state (its target/ folder is kept), and the Studio
- * login token is asked for only when the stored one has expired.
- */
+// Downloads a Studio preview's project into the same folder `sync` uses (~/.wm-reactnative-cli/wm-projects/<app>).
 const fs = require('fs-extra');
 const path = require('path');
 const chalk = require('chalk');
 
 const { setupProject } = require('./project-sync.service');
-const { getProjectName, getLocalProjectDir } = require('./expo-launcher');
+const { getProjectName } = require('./expo-launcher');
+const { getLocalProjectDir } = require('./utils');
 
 function isPreviewUrl(value) {
     return /^https?:\/\//i.test(value || '');
@@ -20,9 +15,7 @@ function normalizePreviewUrl(url) {
     return url.trim().replace(/\/+$/, '');
 }
 
-/**
- * Resolves with the local project folder (contains pom.xml), or null when the project could not be downloaded.
- */
+// Resolves with the project folder (contains pom.xml), or null when it could not be downloaded.
 async function downloadPreviewProject(previewUrl) {
     previewUrl = normalizePreviewUrl(previewUrl);
     let projectName;
@@ -33,7 +26,13 @@ async function downloadPreviewProject(previewUrl) {
         console.error('  Check the URL and that the preview is running (Run the app once in Studio).');
         return null;
     }
-    const projectDir = getLocalProjectDir(projectName);
+    let projectDir;
+    try {
+        projectDir = getLocalProjectDir(projectName);
+    } catch (e) {
+        console.error(chalk.red(`✖ ${e.message}`));
+        return null;
+    }
     console.log(`${chalk.blue('●')} Downloading ${chalk.bold(projectName)} to ${chalk.dim(projectDir)}`);
     fs.mkdirpSync(projectDir);
     try {
