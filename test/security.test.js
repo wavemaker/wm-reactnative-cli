@@ -10,6 +10,25 @@ global.rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-cli-test-'));
 const { getUiVersion, isValidRuntimeVersion, getLocalProjectDir } = require('../src/utils');
 const { exec } = require('../src/exec');
 const { updateProjectZip } = require('../src/project-update');
+const { certificateCommonName } = require('../src/ios');
+const logger = require('../src/logger');
+
+async function logsDuring(fn) {
+    const levels = ['info', 'debug', 'warn', 'error'];
+    const originals = levels.map(level => logger[level]);
+    const lines = [];
+    levels.forEach(level => {
+        logger[level] = entry => lines.push(JSON.stringify(entry));
+    });
+    try {
+        await fn();
+    } finally {
+        levels.forEach((level, i) => {
+            logger[level] = originals[i];
+        });
+    }
+    return lines;
+}
 
 function projectWithVersion(version) {
     const dir = fs.mkdtempSync(path.join(global.rootDir, 'project-'));
@@ -47,6 +66,31 @@ test('exec errors never include arguments', async () => {
     const err = await exec(process.execPath, ['-e', script, '--', '-storepass', 'S3CRET'], { log: false }).then(() => null, e => e);
     assert.ok(err && !err.message.includes('S3CRET'), err && err.message);
     assert.strictEqual(err.message, `${path.basename(process.execPath)} exited with code 3: line 1 | … | line 4 | line 5`);
+});
+
+test('exec errors from a shell command name only its program', async () => {
+    const err = await exec('sh -c "exit 3" /bin/x -passin pass:S3CRET', null, { shell: true, log: false }).then(() => null, e => e);
+    assert.strictEqual(err && err.message, 'sh exited with code 3');
+});
+
+test('certificate name is read without the password reaching a shell or the logs', { skip: spawnSync('openssl', ['version']).status !== 0 && 'openssl not installed' }, async () => {
+    const dir = fs.mkdtempSync(path.join(global.rootDir, 'cert-'));
+    const pwned = path.join(dir, 'PWNED');
+    const password = `p@ss w'rd"$(touch ${pwned})`;
+    const p12 = path.join(dir, 'cert.p12');
+    const openssl = (...args) => assert.strictEqual(spawnSync('openssl', args, { cwd: dir }).status, 0, args[0]);
+    openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'key.pem', '-out', 'cert.pem', '-days', '1',
+        '-subj', '/CN=iPhone Distribution: Probe (TEAM1)/OU=TEAM1');
+    openssl('pkcs12', '-export', '-in', 'cert.pem', '-inkey', 'key.pem', '-out', p12, '-passout', `pass:${password}`);
+    let name, wrong;
+    const lines = await logsDuring(async () => {
+        name = await certificateCommonName(p12, password);
+        wrong = await certificateCommonName(p12, `${password}x`).then(() => null, e => e);
+    });
+    assert.strictEqual(name, 'iPhone Distribution: Probe (TEAM1)');
+    assert.ok(wrong && !wrong.message.includes('p@ss'), wrong && wrong.message);
+    assert.ok(!fs.existsSync(pwned));
+    assert.deepStrictEqual(lines.filter(line => line.includes('p@ss') || line.includes('PRIVATE KEY')), []);
 });
 
 test('update-project never edits through a symlink in the zip', { skip: spawnSync('zip', ['-v']).status !== 0 && 'zip not installed' }, async () => {

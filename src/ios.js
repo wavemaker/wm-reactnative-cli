@@ -85,6 +85,16 @@ async function importCertToKeyChain(keychainName, certificate, certificatePasswo
     return removeKeyChain;
 }
 
+async function certificateCommonName(certificate, password) {
+    const pem = await exec('openssl', ['pkcs12', '-in', certificate, '-passin', 'stdin', '-nokeys', '-clcerts'], {log: false, input: password});
+    const subject = await exec('openssl', ['x509', '-noout', '-subject', '-nameopt', 'multiline'], {log: false, input: pem.join('\n')});
+    const match = subject.map(line => line.match(/^\s*commonName\s*=\s*(.+)$/)).find(Boolean);
+    if (!match) {
+        throw new Error('no certificate name found');
+    }
+    return match[1].trim();
+}
+
 async function deleteKeyChain(keychainName) {
     await exec('security', ['delete-keychain', keychainName]);
 }
@@ -270,14 +280,7 @@ async function invokeiosBuild(args) {
                 message: 'Attempting fallback method using openssl...'
             });
             try {
-                let opensslOutput = await exec(`openssl pkcs12 -in ${certificate} -passin pass:${certificatePassword} -nodes | openssl x509 -noout -subject -nameopt multiline | grep commonName | sed -n 's/ *commonName *= //p'`, null, {
-                    shell: true
-                });
-                // Filter out any error/usage lines and get the actual certificate name
-                codeSignIdentity = opensslOutput.find(line => line && !line.includes('usage:') && !line.includes('pkcs12'));
-                if (!codeSignIdentity) {
-                    throw new Error('Openssl fallback failed - no valid certificate name found');
-                }
+                codeSignIdentity = await certificateCommonName(certificate, certificatePassword);
                 logger.info({
                     label: loggerLabel,
                     message: `Code Sign Identity (via openssl): ${codeSignIdentity}`
@@ -554,5 +557,6 @@ async function xcodebuild(args, CODE_SIGN_IDENTITY_VAL, PROVISIONING_UUID, DEVEL
 
 module.exports = {
     invokeiosBuild: invokeiosBuild,
-    embed: embed
+    embed: embed,
+    certificateCommonName
 }
