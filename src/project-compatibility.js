@@ -70,7 +70,10 @@ function describeNodeRange(range) {
     }
     // "22.22.999999" is ui-build.js's way of saying "any 22.22.x"
     const anyPatch = range.max.match(/^(\d+\.\d+)\.9{3,}$/);
-    return anyPatch ? `${anyPatch[1]}.x (${range.min} or newer)` : `>= ${range.min} and < ${range.max}`;
+    if (!anyPatch) {
+        return `>= ${range.min} and < ${range.max}`;
+    }
+    return range.min.startsWith(`${anyPatch[1]}.`) ? `${anyPatch[1]}.x (${range.min} or newer)` : `${range.min} to ${anyPatch[1]}.x`;
 }
 
 function expoFromPackageJson(file) {

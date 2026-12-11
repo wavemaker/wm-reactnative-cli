@@ -106,7 +106,7 @@ async function choosePlatformVersion(scope, current, tags) {
                 continue;
             }
         }
-        if (await platformVersionExists(scope, version)) {
+        if (choices[picked].keep || await platformVersionExists(scope, version)) {
             return version;
         }
         console.log(chalk.yellow(`  ${scope}/${RUNTIME_PACKAGE}@${version} is not published. Pick another version.`));
@@ -275,11 +275,14 @@ async function updateProjectZip(zipPath, options = {}) {
                 return fail(`${scope}/${RUNTIME_PACKAGE}@${options.platformVersion} is not published.`);
             }
         } else if (interactive) {
-            const tags = await fetchPlatformTags(scope);
+            const tags = await fetchPlatformTags(scope).catch(e => {
+                console.log(chalk.yellow(`  ${e.message}`));
+                return {};
+            });
             if (!tags) {
-                return fail(`${scope}/${RUNTIME_PACKAGE} is not published.`);
+                console.log(chalk.yellow(`  ${scope}/${RUNTIME_PACKAGE} is not published.`));
             }
-            version = await choosePlatformVersion(scope, currentVersion, tags);
+            version = await choosePlatformVersion(scope, currentVersion, tags || {});
             if (!version) {
                 return fail('Cancelled.');
             }

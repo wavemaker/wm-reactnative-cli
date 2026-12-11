@@ -6,6 +6,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 global.rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-cli-test-'));
+test.after(() => fs.removeSync(global.rootDir));
 
 const { getUiVersion, isValidRuntimeVersion, getLocalProjectDir } = require('../src/utils');
 const { exec } = require('../src/exec');

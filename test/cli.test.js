@@ -58,10 +58,11 @@ function run({ args, script, npm, answers = [] }) {
     child.stdout.on('data', data => {
         out += String(data).replace(ANSI, '');
         if (/^\? .* $/.test(out.slice(out.lastIndexOf('\n') + 1))) {
-            if (pending.length) {
-                const answer = pending.shift();
+            const answer = pending.shift();
+            if (answer !== undefined) {
                 child.stdin.write(`${typeof answer === 'function' ? answer(out) : answer}\n`);
-            } else {
+            }
+            if (!pending.length) {
                 child.stdin.end();
             }
         }
@@ -157,10 +158,12 @@ test('menu: show all commands, exit, a wrong number and closed input', async () 
 });
 
 test('menu: check a typed project folder', async () => {
-    const dir = project({ min: `${MAJOR}.${MINOR}.0`, max: `${MAJOR}.${MINOR}.999999` });
-    const { out } = await menu(['1', optionNumber('Enter a project folder path'), dir, optionNumber('Exit')]);
+    const dir = project({ min: `${MAJOR + 1}.0.0` });
+    const { code, out } = await menu(['1', optionNumber('Enter a project folder path'), dir, optionNumber('Exit')]);
     assert.match(out, new RegExp(`Project ${path.basename(dir)}`));
-    assert.match(nodeRow(out), /✔ Node/);
+    assert.match(nodeRow(out), /✖ Node/);
+    assert.match(out, /\d+\) Exit/);
+    assert.strictEqual(code, 1);
 });
 
 test('update-project menu: npm unreachable still allows a Node-only change', { skip: NO_SH || NO_ZIP }, async () => {
