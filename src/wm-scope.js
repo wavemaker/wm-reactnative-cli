@@ -17,7 +17,14 @@ const UI_BUILD_SCOPE_PATTERN = /(NPM_PACKAGE_SCOPE\s*=\s*['"])(@[a-z0-9][a-z0-9.
 const NODE_MIN_PATTERN = /(nodeMinVersion\s*=\s*['"])([\d.]+)(['"])/;
 const NODE_MAX_PATTERN = /(nodeMaxVersion\s*=\s*['"])([\d.]+)(['"])/;
 
+function isKnownScope(scope) {
+    return Object.values(SCOPES).includes(scope);
+}
+
 function projectTypeName(scope) {
+    if (!isKnownScope(scope)) {
+        return 'unknown';
+    }
     return scope === SCOPES.AI ? 'AI' : 'Classic';
 }
 
@@ -77,6 +84,7 @@ module.exports = {
     UI_BUILD_SCOPE_PATTERN,
     NODE_MIN_PATTERN,
     NODE_MAX_PATTERN,
+    isKnownScope,
     projectTypeName,
     readDeclaredScope,
     getProjectScope,

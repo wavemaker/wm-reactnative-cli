@@ -49,8 +49,7 @@ async function handleDeprecatedCommands(args) {
     sync(args.previewUrl, args.clean, args.useProxy);
 }
 
-// The command list shown by `--help`, one line per runnable command with its arguments. The yargs commands below are
-// hidden from that list (description false) because yargs can't show a parent's subcommand arguments on one line.
+// One `--help` line per runnable command; the yargs commands are hidden since yargs can't put subcommand arguments on one line.
 const COMMAND_HELP = [
     ['build android [src]', 'build an Android apk/aab from the exported project (.zip or folder)'],
     ['build ios [src]', 'build an iOS ipa from the exported project (.zip or folder)'],
@@ -76,12 +75,17 @@ function commandUsage(cmd) {
 }
 
 function buildCli() {
+const width = require('yargs').terminalWidth();
 return require('yargs')
     // Name the command after the package's bin, not the path it was started from (e.g. `node <dir>/wm-reactnative-cli`).
     .scriptName(Object.keys(pkg.bin)[0])
     .usage(`$0 <command> [arguments] [options]\n\nCommands:\n${commandListHelp()}`)
-    .epilog('Run $0 <command> --help to see its arguments and options.')
-    .wrap(require('yargs').terminalWidth() ? Math.min(120, require('yargs').terminalWidth()) : null)
+    .epilog([
+        'Run $0 <command> --help to see its arguments and options.',
+        'Add --verbose to build, run web-preview or sync to see the full logs.',
+        `Full README and command reference: https://www.npmjs.com/package/${pkg.name}`
+    ].join('\n'))
+    .wrap(width ? Math.min(120, width) : null)
     .command('build', false, yargs => {
             yargs.command('android [src] [options]', 'build an Android apk/aab from [src] (.zip or folder)', yargs => {
                 yargs.option('appId', {
@@ -449,7 +453,7 @@ return require('yargs')
             type: 'string'
         }).option('yes', {
             alias: 'y',
-            describe: 'apply without asking for confirmation',
+            describe: 'apply without asking for confirmation (outside a terminal, needed to downgrade the platform version)',
             default: false,
             type: 'boolean'
         });

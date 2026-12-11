@@ -54,8 +54,7 @@ function readPomRuntimeVersion(pom) {
     return match ? match[2].trim() : null;
 }
 
-// The version is put into npm specs (<scope>/rn-codegen@<version>); anything but a plain version could make npm
-// fetch and run code from elsewhere (git+..., file:, URLs).
+// Only a plain version may go into npm specs (<scope>/rn-codegen@<version>): git+, file: or a URL would fetch code.
 function isValidRuntimeVersion(version) {
     return !!semver.valid(version);
 }
@@ -68,11 +67,14 @@ function getUiVersion(projectDir) {
     return version;
 }
 
-// Folder under ~/.wm-reactnative-cli/wm-projects for a preview's project. The name comes from the preview server,
-// so path separators and "."/".." are replaced to keep the folder inside wm-projects.
+function getWmProjectsRoot() {
+    return path.resolve(global.rootDir, 'wm-projects');
+}
+
+// The name comes from the preview server, so separators and "."/".." are replaced to stay inside wm-projects.
 function getLocalProjectDir(projectName) {
-    const root = path.resolve(global.rootDir, 'wm-projects');
-    let name = String(projectName || '').replace(/[\s()/\\:]/g, '_');
+    const root = getWmProjectsRoot();
+    let name = String(projectName || '').replace(/\s+|[()/\\:]/g, '_');
     if (!name || /^\.+$/.test(name)) {
         name = name.replace(/\./g, '_') || '_';
     }
@@ -173,6 +175,7 @@ module.exports = {
     getUiVersion: getUiVersion,
     readPomRuntimeVersion,
     isValidRuntimeVersion,
+    getWmProjectsRoot,
     getLocalProjectDir,
     RUNTIME_VERSION_PATTERN,
     iterateFiles: iterateFiles,

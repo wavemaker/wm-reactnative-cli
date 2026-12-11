@@ -5,24 +5,30 @@ const path = require('path');
 const chalk = require('chalk');
 const execa = require('execa');
 const extract = require('extract-zip');
+const semver = require('semver');
 
 const { SCOPES, UI_BUILD_FILE, UI_BUILD_SCOPE_PATTERN: SCOPE_LINE_PATTERN, NODE_MIN_PATTERN, NODE_MAX_PATTERN,
     projectTypeName, readDeclaredScope } = require('./wm-scope');
-const { RUNTIME_VERSION_PATTERN, isValidRuntimeVersion } = require('./utils');
-const { askText, askChoice, askYesNo } = require('./ask');
+const { RUNTIME_VERSION_PATTERN, readPomRuntimeVersion, isValidRuntimeVersion } = require('./utils');
+const { askText, askChoice, askYesNo, askPath } = require('./ask');
 
 const POM_FILE = 'pom.xml';
 const NODE_VERSION_FORMAT = /^\d+\.\d+\.\d+$/;
 // The runtime version in pom.xml is the version of these packages (CLI and Studio install them with it).
 const RUNTIME_PACKAGE = 'rn-codegen';
 
+// null for E404 (not published); any other npm failure (network, auth, timeout) throws npm's reason.
 async function npmViewJson(args) {
-    try {
-        const { stdout } = await execa('npm', ['view', ...args, '--json'], { timeout: 30000 });
-        return stdout ? JSON.parse(stdout) : null;
-    } catch (e) {
+    const res = await execa('npm', ['view', ...args, '--json'], { timeout: 30000, reject: false });
+    const json = res.stdout ? JSON.parse(res.stdout) : null;
+    const error = json && json.error;
+    if (res.exitCode === 0 && !error) {
+        return json;
+    }
+    if (error && error.code === 'E404') {
         return null;
     }
+    throw new Error(`npm could not look up ${args[0]}: ${(error && error.summary) || (res.stderr || res.shortMessage).split('\n')[0]}`);
 }
 
 // { latest: '12.1.2-next.28042', ... } for <scope>/rn-codegen, or null.
@@ -34,6 +40,10 @@ async function platformVersionExists(scope, version) {
     return isValidRuntimeVersion(version) && !!(await npmViewJson([`${scope}/${RUNTIME_PACKAGE}@${version}`, 'version']));
 }
 
+function isOlder(version, than) {
+    return isValidRuntimeVersion(version) && isValidRuntimeVersion(than) && semver.lt(version, than);
+}
+
 // Folder (inside the extracted zip) that holds pom.xml: the zip root, or a single top-level folder.
 function findProjectRoot(extractDir) {
     if (fs.existsSync(path.join(extractDir, POM_FILE))) {
@@ -42,7 +52,7 @@ function findProjectRoot(extractDir) {
     const dirs = fs.readdirSync(extractDir)
         .filter(n => n !== '__MACOSX')
         .map(n => path.join(extractDir, n))
-        .filter(d => fs.statSync(d).isDirectory() && fs.existsSync(path.join(d, POM_FILE)));
+        .filter(d => fs.lstatSync(d).isDirectory() && fs.existsSync(path.join(d, POM_FILE)));
     return dirs.length === 1 ? dirs[0] : null;
 }
 
@@ -63,26 +73,25 @@ function timestamp() {
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-function otherScope(scope) {
-    return scope === SCOPES.AI ? SCOPES.CLASSIC : SCOPES.AI;
-}
-
 // --projectType values → package scope
 const PROJECT_TYPES = { ai: SCOPES.AI, classic: SCOPES.CLASSIC };
 
+// Keep the current scope (known or not) or change to any other WaveMaker scope.
 async function chooseProjectType(current) {
-    const target = otherScope(current);
-    const picked = await askChoice(`Project type (NPM_PACKAGE_SCOPE in ${UI_BUILD_FILE})?`, [
-        { label: `Keep ${projectTypeName(current)}`, hint: current },
-        { label: `Change to ${projectTypeName(target)}`, hint: target }
-    ]);
-    return picked === null ? null : (picked === 0 ? current : target);
+    const scopes = [current, ...Object.values(SCOPES).filter(s => s !== current)];
+    const picked = await askChoice(`Project type (NPM_PACKAGE_SCOPE in ${UI_BUILD_FILE})?`,
+        scopes.map((scope, i) => ({ label: `${i ? 'Change to' : 'Keep'} ${projectTypeName(scope)}`, hint: scope })));
+    return picked === null ? null : scopes[picked];
 }
 
 async function choosePlatformVersion(scope, current, tags) {
     const choices = Object.keys(tags)
         .sort((a, b) => (a === 'latest' ? -1 : b === 'latest' ? 1 : a.localeCompare(b)))
-        .map(tag => ({ label: `${tag}  ${tags[tag]}`, version: tags[tag] }));
+        .map(tag => ({
+            label: `${tag}  ${tags[tag]}`,
+            hint: isOlder(tags[tag], current) ? `older than ${current}` : '',
+            version: tags[tag]
+        }));
     choices.push({ label: `Keep ${current}`, version: current, keep: true });
     choices.push({ label: 'Enter a version' });
     for (;;) {
@@ -151,11 +160,10 @@ async function chooseNodeVersion(current) {
 
 async function askZipPath() {
     for (;;) {
-        const typed = await askText('Project zip path:');
-        if (!typed) {
+        const file = await askPath('Project zip path:');
+        if (!file) {
             return null;
         }
-        const file = path.resolve(typed.replace(/^['"]|['"]$/g, '').replace(/^~(?=$|\/)/, os.homedir()));
         if (fs.existsSync(file) && /\.zip$/i.test(file)) {
             return file;
         }
@@ -205,18 +213,27 @@ async function updateProjectZip(zipPath, options = {}) {
         }
         const pomFile = path.join(root, POM_FILE);
         const uiBuildFile = path.join(root, UI_BUILD_FILE);
+        // Editing through a symlinked entry would change a file outside the extracted copy.
+        const linked = [pomFile, uiBuildFile].find(f => {
+            const stat = fs.lstatSync(f, { throwIfNoEntry: false });
+            return stat && stat.isSymbolicLink();
+        });
+        if (linked) {
+            return fail(`${path.relative(extractDir, linked)} in ${path.basename(zipPath)} is a symbolic link; the zip was not changed.`);
+        }
         const pom = fs.readFileSync(pomFile, 'utf-8');
-        const currentVersion = (pom.match(RUNTIME_VERSION_PATTERN) || [])[2];
+        const currentVersion = readPomRuntimeVersion(pom);
         if (!currentVersion) {
             return fail(`No wavemaker.app.runtime.ui.version in ${POM_FILE}.`);
         }
         const uiBuild = fs.existsSync(uiBuildFile) ? fs.readFileSync(uiBuildFile, 'utf-8') : null;
-        const currentScope = readDeclaredScope(root);
+        const declaredScope = readDeclaredScope(root);
+        const currentScope = declaredScope || SCOPES.CLASSIC;
         const currentNode = uiBuild && (uiBuild.match(NODE_MIN_PATTERN) || [])[2];
         const currentNodeMax = uiBuild && (uiBuild.match(NODE_MAX_PATTERN) || [])[2];
 
         console.log(`\n${chalk.bold('Project')} ${path.basename(root === extractDir ? zipPath : root)}`);
-        console.log(`  Project type      ${currentScope
+        console.log(`  Project type      ${declaredScope
             ? `${projectTypeName(currentScope)} ${chalk.dim(`(${currentScope})`)}`
             : chalk.yellow(`no NPM_PACKAGE_SCOPE in ${UI_BUILD_FILE}`)}`);
         console.log(`  Node version      ${currentNode
@@ -226,14 +243,14 @@ async function updateProjectZip(zipPath, options = {}) {
 
         // 1. project type (package scope)
         let scope = (requestedType && PROJECT_TYPES[requestedType]) || null;
-        if (!scope && currentScope && interactive) {
+        if (!scope && declaredScope && interactive) {
             scope = await chooseProjectType(currentScope);
             if (!scope) {
                 return fail('Cancelled.');
             }
         }
-        scope = scope || currentScope || SCOPES.CLASSIC;
-        if (scope !== currentScope && !(uiBuild && SCOPE_LINE_PATTERN.test(uiBuild))) {
+        scope = scope || currentScope;
+        if (scope !== currentScope && !declaredScope) {
             return fail(`Can't change the project type: ${UI_BUILD_FILE} has no NPM_PACKAGE_SCOPE line.`);
         }
 
@@ -251,16 +268,16 @@ async function updateProjectZip(zipPath, options = {}) {
         }
 
         // 3. platform version (published versions differ per project type, so look them up for the chosen one)
-        const tags = await fetchPlatformTags(scope);
         let version;
         if (options.platformVersion) {
-            version = await resolvePlatformVersion(scope, options.platformVersion, tags);
+            version = await resolvePlatformVersion(scope, options.platformVersion, await fetchPlatformTags(scope));
             if (!version) {
                 return fail(`${scope}/${RUNTIME_PACKAGE}@${options.platformVersion} is not published.`);
             }
         } else if (interactive) {
+            const tags = await fetchPlatformTags(scope);
             if (!tags) {
-                return fail(`Could not read ${scope}/${RUNTIME_PACKAGE} versions from npm (check your network / .npmrc).`);
+                return fail(`${scope}/${RUNTIME_PACKAGE} is not published.`);
             }
             version = await choosePlatformVersion(scope, currentVersion, tags);
             if (!version) {
@@ -294,8 +311,12 @@ async function updateProjectZip(zipPath, options = {}) {
                     + chalk.dim(` (${node.count} place${node.count === 1 ? '' : 's'}; max ${major}.${minor}.999999)`)
             });
         }
+        const downgrade = isOlder(version, currentVersion);
         if (version !== currentVersion) {
-            changes.push({ file: pomFile, label: `${POM_FILE}      Platform version   ${currentVersion} → ${version}` });
+            changes.push({
+                file: pomFile,
+                label: `${POM_FILE}      Platform version   ${currentVersion} → ${version}` + (downgrade ? chalk.yellow('  (downgrade)') : '')
+            });
         }
         if (!changes.length) {
             console.log(chalk.green('✔ Nothing to change.'));
@@ -303,6 +324,9 @@ async function updateProjectZip(zipPath, options = {}) {
         }
         console.log(chalk.bold('Changes:'));
         changes.forEach(c => console.log(`  ${c.label}`));
+        if (downgrade && !interactive && !options.yes) {
+            return fail(`${version} is older than ${currentVersion}; add --yes to downgrade. The zip was not changed.`);
+        }
         if (interactive && !options.yes && !(await askYesNo(`Update ${path.basename(zipPath)}?`))) {
             return fail('Cancelled, the zip was not changed.');
         }

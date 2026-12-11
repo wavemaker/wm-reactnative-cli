@@ -8,8 +8,8 @@ const execa = require('execa');
 const semver = require('semver');
 
 const pkg = require('../package.json');
-const { SCOPES, UI_BUILD_FILE, NODE_MIN_PATTERN, NODE_MAX_PATTERN, projectTypeName, readDeclaredScope } = require('./wm-scope');
-const { readPomRuntimeVersion, isValidRuntimeVersion } = require('./utils');
+const { SCOPES, UI_BUILD_FILE, NODE_MIN_PATTERN, NODE_MAX_PATTERN, isKnownScope, projectTypeName, readDeclaredScope } = require('./wm-scope');
+const { readPomRuntimeVersion, isValidRuntimeVersion, getWmProjectsRoot } = require('./utils');
 const { VERSIONS } = require('./requirements');
 const { fetchDistTags, upgradeTo, REQUIRED_DIST_TAG } = require('./required-version');
 const { askChoice } = require('./ask');
@@ -28,14 +28,13 @@ const ICONS = {
 
 const LABEL_WIDTH = 20;
 
-// Native toolchain each Expo SDK needs. The first entry whose `sdk` is <= the project's SDK applies.
-// SDK 56/57: Xcode 26.4+, SDK 54/55: Xcode 16.1+ (docs.expo.dev). JDK: the CLI's own minimum.
-const JDK = semver.major(VERSIONS.JAVA);
+// Xcode each Expo SDK needs (docs.expo.dev): the first entry whose `sdk` is <= the project's SDK applies.
 const EXPO_TOOLCHAIN = [
-    { sdk: 56, xcode: '26.4.0', jdk: JDK },
-    { sdk: 54, xcode: '16.1.0', jdk: JDK },
-    { sdk: 0, xcode: '15.0.0', jdk: JDK }
+    { sdk: 56, xcode: '26.4.0' },
+    { sdk: 54, xcode: '16.1.0' },
+    { sdk: 0, xcode: '15.0.0' }
 ];
+const JDK = semver.major(VERSIONS.JAVA);
 
 // Folders where the CLI writes the generated app for a synced project; their package.json pins the Expo version.
 const GENERATED_APP_DIRS = ['generated-expo-app', 'generated-rn-web-app', 'generated-expo-web-app'];
@@ -59,9 +58,10 @@ function readNodeRange(projectDir) {
     if (!uiBuild) {
         return null;
     }
-    const min = (uiBuild.match(NODE_MIN_PATTERN) || [])[2];
-    const max = (uiBuild.match(NODE_MAX_PATTERN) || [])[2];
-    return min ? { min, max: max || null } : null;
+    // ui-build.js compares part by part with missing parts lower, as semver.coerce reads them ('22.22' is 22.22.0).
+    const min = semver.coerce((uiBuild.match(NODE_MIN_PATTERN) || [])[2]);
+    const max = semver.coerce((uiBuild.match(NODE_MAX_PATTERN) || [])[2]);
+    return min ? { min: min.version, max: max ? max.version : null } : null;
 }
 
 function describeNodeRange(range) {
@@ -83,8 +83,7 @@ function expoFromPackageJson(file) {
     }
 }
 
-// Expo version from the generated app, an installed rn-codegen, or the published rn-codegen (npm pack, ~8 MB).
-// Published lookups are cached so "Check again" doesn't download it again.
+// From the generated app, an installed rn-codegen, or the published one (npm pack, ~8 MB, cached for "Check again").
 const publishedExpoVersions = new Map();
 
 async function findExpoVersion(projectDir, scope, runtimeVersion, onProgress) {
@@ -113,13 +112,16 @@ async function packExpoVersion(spec, onProgress) {
     onProgress && onProgress(`downloading ${spec}`);
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-rn-check-'));
     try {
-        const { stdout } = await execa('npm', ['pack', spec, '--silent', '--ignore-scripts'], { cwd: tmp });
-        const tgz = path.join(tmp, stdout.trim().split('\n').pop());
-        await execa('tar', ['-xzf', tgz, '-C', tmp, `package/${CODEGEN_TEMPLATE_PACKAGE_JSON}`]);
-        const version = expoFromPackageJson(path.join(tmp, 'package', CODEGEN_TEMPLATE_PACKAGE_JSON));
+        const pack = await execa('npm', ['pack', spec, '--loglevel=error', '--ignore-scripts'], { cwd: tmp, reject: false });
+        if (pack.exitCode !== 0) {
+            throw new Error((pack.stderr.match(/^npm error (?!code |errno |syscall )(.+)$/m) || [])[1] || pack.shortMessage.split('\n')[0]);
+        }
+        // Older rn-codegen versions have no Expo template: the version is unknown, which is not an npm failure.
+        const template = `package/${CODEGEN_TEMPLATE_PACKAGE_JSON}`;
+        const tgz = path.join(tmp, pack.stdout.trim().split('\n').pop());
+        const untar = await execa('tar', ['-xzf', tgz, '-C', tmp, template], { reject: false });
+        const version = untar.exitCode === 0 ? expoFromPackageJson(path.join(tmp, template)) : null;
         return version ? { version, source: spec } : null;
-    } catch (e) {
-        return null;
     } finally {
         fs.removeSync(tmp);
     }
@@ -182,8 +184,8 @@ function nodeFix(version) {
     return [`Install Node ${version}: https://nodejs.org/download/release/v${version}/`];
 }
 
-async function checkJdk(toolchain) {
-    const required = toolchain.jdk;
+async function checkJdk() {
+    const required = JDK;
     const out = await run('java', ['-version']);
     const raw = out && (out.match(/version "([^"]+)"/) || [])[1];
     if (!raw) {
@@ -244,13 +246,18 @@ async function step(label, fn) {
     if (live()) {
         process.stdout.write(pending());
     }
-    const result = await fn(note => {
-        if (live()) {
-            readline.clearLine(process.stdout, 0);
-            readline.cursorTo(process.stdout, 0);
-            process.stdout.write(pending(note));
-        }
-    });
+    let result;
+    try {
+        result = await fn(note => {
+            if (live()) {
+                readline.clearLine(process.stdout, 0);
+                readline.cursorTo(process.stdout, 0);
+                process.stdout.write(pending(note));
+            }
+        });
+    } catch (e) {
+        result = { status: FAIL, value: 'error', detail: e.message };
+    }
     if (live()) {
         readline.clearLine(process.stdout, 0);
         readline.cursorTo(process.stdout, 0);
@@ -270,11 +277,15 @@ async function runChecks(projectDir) {
 
     const declaredScope = readDeclaredScope(projectDir);
     const scope = declaredScope || SCOPES.CLASSIC;
-    results.push(await step('Project type', async () => ({
-        status: declaredScope ? PASS : WARN,
-        value: projectTypeName(scope),
-        detail: declaredScope ? `${scope} (${UI_BUILD_FILE})` : `no NPM_PACKAGE_SCOPE in ${UI_BUILD_FILE}, assuming ${scope}`
-    })));
+    const known = isKnownScope(scope);
+    results.push(await step('Project type', async () => {
+        if (!known) {
+            return { status: WARN, value: 'unknown', detail: `${scope} in ${UI_BUILD_FILE} is not a WaveMaker scope` };
+        }
+        return declaredScope
+            ? { status: PASS, value: projectTypeName(scope), detail: `${scope} (${UI_BUILD_FILE})` }
+            : { status: WARN, value: projectTypeName(scope), detail: `no NPM_PACKAGE_SCOPE in ${UI_BUILD_FILE}, assuming ${scope}` };
+    }));
 
     const runtimeVersion = readRuntimeVersion(projectDir);
     results.push(await step('Platform version', async () => {
@@ -288,16 +299,23 @@ async function runChecks(projectDir) {
 
     let expo = null;
     results.push(await step('Expo SDK', async progress => {
-        expo = await findExpoVersion(projectDir, scope, runtimeVersion, progress);
-        return expo
-            ? { status: PASS, value: expo.version, detail: expo.source }
-            : { status: WARN, value: 'unknown', detail: 'could not read it; using the newest toolchain rules' };
+        try {
+            // Local copies are read for any scope; only WaveMaker's are downloaded.
+            expo = await findExpoVersion(projectDir, scope, known ? runtimeVersion : null, progress);
+        } catch (e) {
+            return { status: WARN, value: 'unknown', detail: `npm: ${e.message}; using the newest toolchain rules` };
+        }
+        if (expo) {
+            return { status: PASS, value: expo.version, detail: expo.source };
+        }
+        const reason = known ? 'could not read it' : `not downloaded from ${scope}`;
+        return { status: WARN, value: 'unknown', detail: `${reason}; using the newest toolchain rules` };
     }));
     const toolchain = expo ? toolchainFor(expo.version) : EXPO_TOOLCHAIN[0];
 
     results.push(await step('wm-reactnative-cli', () => checkCli()));
     results.push(await step('Node', async () => checkNode(readNodeRange(projectDir))));
-    results.push(await step('JDK (Android)', () => checkJdk(toolchain)));
+    results.push(await step('JDK (Android)', () => checkJdk()));
     results.push(await step('Xcode (iOS)', () => checkXcode(toolchain)));
     return results;
 }
@@ -376,7 +394,7 @@ async function checkProjectCompatibility(projectDir, { interactive } = {}) {
 
 // Projects synced by the CLI (~/.wm-reactnative-cli/wm-projects/*), newest first.
 function listSyncedProjects() {
-    const root = path.join(global.rootDir || path.join(os.homedir(), '.wm-reactnative-cli'), 'wm-projects');
+    const root = getWmProjectsRoot();
     if (!fs.existsSync(root)) {
         return [];
     }

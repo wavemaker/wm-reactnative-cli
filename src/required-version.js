@@ -1,9 +1,9 @@
-const readline = require('readline');
 const axios = require('axios');
 const chalk = require('chalk');
 const execa = require('execa');
 const semver = require('semver');
 const pkg = require('../package.json');
+const { askYesNo } = require('./ask');
 
 const REQUIRED_DIST_TAG = 'required';
 const REGISTRY = 'https://registry.npmjs.org';
@@ -19,7 +19,8 @@ function shouldSkip(argv) {
         return true;
     }
     // `check` reports the CLI version itself and `update-project` only edits a zip, so both run on an outdated CLI.
-    return !argv.length || argv[0] === 'check' || argv[0] === 'update-project'
+    const command = argv.find(a => !a.startsWith('-'));
+    return !argv.length || command === 'check' || command === 'update-project'
         || argv.some(a => a === '-h' || a === '--help' || a === '--version');
 }
 
@@ -42,19 +43,6 @@ async function fetchRequiredVersion() {
 
 function isInteractive() {
     return !!(process.stdin.isTTY && process.stdout.isTTY);
-}
-
-function askYesNo(question) {
-    return new Promise(resolve => {
-        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        rl.question(`${chalk.green('?')} ${chalk.bold(question)} ${chalk.dim('(Y/n)')} `, answer => {
-            const a = (answer || '').trim().toLowerCase();
-            resolve(a === '' || a === 'y' || a === 'yes');
-            rl.close();
-        });
-        rl.on('SIGINT', () => rl.close());
-        rl.on('close', () => resolve(false));
-    });
 }
 
 function quoteArg(arg) {

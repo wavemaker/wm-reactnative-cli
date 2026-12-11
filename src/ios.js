@@ -70,6 +70,11 @@ async function importCertToKeyChain(keychainName, certificate, certificatePasswo
             '-P', certificatePassword,
             ...trustedApps.flatMap(app => ['-T', app])], {log: false});
         await exec('security', ['set-key-partition-list', '-S', 'apple-tool:,apple:,codesign', '-s', '-k', keychainName, keychainName], {log: false});
+        logger.info({
+            label: loggerLabel,
+            message: `Cerificate at (${certificate}) imported in (${keychainName})`
+        });
+        console.log(await exec('security', ['find-identity', '-v', '-p', 'codesigning'], {log: false}));
     } catch (e) {
         await removeKeyChain().catch(err => logger.warn({
             label: loggerLabel,
@@ -77,12 +82,6 @@ async function importCertToKeyChain(keychainName, certificate, certificatePasswo
         }));
         throw new Error(`Could not import the signing certificate (${certificate}) into a keychain. ${(e && e.message) || e}`);
     }
-    logger.info({
-        label: loggerLabel,
-        message: `Cerificate at (${certificate}) imported in (${keychainName})`
-    });
-    let signingDetails = await exec('security', ['find-identity', '-v', '-p', 'codesigning'], {log: false});
-    console.log(signingDetails);
     return removeKeyChain;
 }
 

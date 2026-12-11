@@ -13,9 +13,6 @@ class ExecError extends Error {
         const tail = lines.join(' | ');
         super(`${command} exited with code ${code}${tail ? `: ${tail}` : ''}`);
         this.name = 'ExecError';
-        this.command = command;
-        this.code = code;
-        this.stderr = stderr;
     }
     toString() {
         return this.message;
@@ -100,7 +97,5 @@ module.exports = {
                 }
             });
         });
-    },
-    ExecError,
-    describeCommand
+    }
 };

@@ -1,9 +1,9 @@
+const os = require('os');
+const path = require('path');
 const readline = require('readline');
 const chalk = require('chalk');
 
-/**
- * Asks a free-text question. Resolves with the trimmed answer ('' for Enter), or null on Ctrl+C / closed input.
- */
+// Trimmed answer ('' for Enter), or null on Ctrl+C / closed input.
 function askText(question) {
     return new Promise(resolve => {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -16,10 +16,7 @@ function askText(question) {
     });
 }
 
-/**
- * Prints a numbered list and asks for a number until a valid one is given.
- * choices: [{ label, hint? }]. Resolves with the chosen index (0-based), or null on Ctrl+C / closed input.
- */
+// Numbered list of { label, hint? }: the 0-based index picked, or null on Ctrl+C / closed input.
 async function askChoice(question, choices) {
     console.log(`${chalk.green('?')} ${chalk.bold(question)}`);
     choices.forEach((c, i) => {
@@ -38,12 +35,16 @@ async function askChoice(question, choices) {
     }
 }
 
-/**
- * Y/n question; Enter means yes. Resolves false on "n" or Ctrl+C.
- */
+// Enter means yes; "n" or Ctrl+C means no.
 async function askYesNo(question) {
     const answer = await askText(`${question} ${chalk.dim('(Y/n)')}`);
     return answer !== null && ['', 'y', 'yes'].includes(answer.toLowerCase());
 }
 
-module.exports = { askText, askChoice, askYesNo };
+// Absolute path with ~ expanded and the quotes a dragged-in path gets removed; '' for Enter, null on Ctrl+C.
+async function askPath(question) {
+    const typed = await askText(question);
+    return typed && path.resolve(typed.replace(/^['"]|['"]$/g, '').replace(/^~(?=$|\/)/, os.homedir()));
+}
+
+module.exports = { askText, askChoice, askYesNo, askPath };

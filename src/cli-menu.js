@@ -4,7 +4,7 @@ const path = require('path');
 const chalk = require('chalk');
 
 const pkg = require('../package.json');
-const { askChoice, askText } = require('./ask');
+const { askChoice, askText, askPath } = require('./ask');
 const { isInteractive } = require('./required-version');
 const { checkProjectCompatibility, listSyncedProjects, isProjectDir } = require('./project-compatibility');
 const { updateProjectZip } = require('./project-update');
@@ -16,7 +16,7 @@ const MAX_LISTED_PROJECTS = 9;
 // `wm-reactnative --help` (optionally with --ignoreUpgrade) in a terminal.
 function isMenuRequest(argv) {
     const rest = argv.filter(a => !/^--(ignoreUpgrade|ignore-upgrade)(=true)?$/.test(a));
-    return rest.length === 1 && rest[0] === '--help' && isInteractive();
+    return rest.length === 1 && (rest[0] === '--help' || rest[0] === '-h') && isInteractive();
 }
 
 function tildify(dir) {
@@ -37,8 +37,7 @@ async function askPreviewUrl() {
     }
 }
 
-// Asks which project to check: the current folder (if it is a project), recently synced projects, a preview URL
-// (downloads the project), or a typed path.
+// The current folder (if it is a project), recently synced projects, a preview URL (downloads it) or a typed path.
 async function pickProject() {
     const cwd = process.cwd();
     const options = [];
@@ -63,11 +62,10 @@ async function pickProject() {
         return askPreviewUrl();
     }
     for (;;) {
-        const typed = await askText('Project folder (contains pom.xml):');
-        if (!typed) {
+        const dir = await askPath('Project folder (contains pom.xml):');
+        if (!dir) {
             return null;
         }
-        const dir = path.resolve(typed.replace(/^~(?=$|\/)/, os.homedir()));
         if (isProjectDir(dir)) {
             return dir;
         }
@@ -85,9 +83,11 @@ async function showMenu({ showHelp }) {
             run: async () => {
                 telemetry.start({ _: ['check'] });
                 const dir = await pickProject();
-                if (dir) {
-                    await checkProjectCompatibility(dir, { interactive: true });
+                if (!dir) {
+                    process.exitCode = 1;
+                    return;
                 }
+                await checkProjectCompatibility(dir, { interactive: true });
             }
         },
         {
@@ -102,9 +102,11 @@ async function showMenu({ showHelp }) {
         { label: 'Exit', run: async () => {} }
     ];
     const picked = await askChoice('What would you like to do?', tasks);
-    if (picked !== null) {
-        await tasks[picked].run();
+    if (picked === null) {
+        process.exitCode = 1;
+        return;
     }
+    await tasks[picked].run();
 }
 
 module.exports = { isMenuRequest, showMenu };

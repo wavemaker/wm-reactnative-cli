@@ -3,11 +3,13 @@ const assert = require('node:assert');
 const fs = require('fs-extra');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 global.rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-cli-test-'));
 
 const { getUiVersion, isValidRuntimeVersion, getLocalProjectDir } = require('../src/utils');
-const { ExecError, describeCommand } = require('../src/exec');
+const { exec } = require('../src/exec');
+const { updateProjectZip } = require('../src/project-update');
 
 function projectWithVersion(version) {
     const dir = fs.mkdtempSync(path.join(global.rootDir, 'project-'));
@@ -37,13 +39,28 @@ test('project folder stays inside wm-projects', () => {
         assert.strictEqual(path.dirname(getLocalProjectDir(name)), root, JSON.stringify(name));
     });
     assert.strictEqual(path.basename(getLocalProjectDir('My App (1)')), 'My_App__1_');
+    assert.strictEqual(path.basename(getLocalProjectDir('My  App')), 'My_App');
 });
 
-test('ExecError never includes arguments', () => {
-    const name = describeCommand('/usr/bin/keytool', ['-storepass', 'S3CRET', '-keystore', '/Users/me/k.jks']);
-    assert.strictEqual(name, 'keytool');
-    assert.strictEqual(describeCommand('security', ['import', 'cert.p12', '-P', 'S3CRET']), 'security import');
-    const err = new ExecError(name, 1, ['line 1', 'line 2', 'line 3', 'line 4', 'line 5']);
-    assert.ok(!err.message.includes('S3CRET'));
-    assert.strictEqual(err.message, 'keytool exited with code 1: line 1 | … | line 4 | line 5');
+test('exec errors never include arguments', async () => {
+    const script = "for (let i = 1; i <= 5; i++) console.error('line ' + i); process.exit(3)";
+    const err = await exec(process.execPath, ['-e', script, '--', '-storepass', 'S3CRET'], { log: false }).then(() => null, e => e);
+    assert.ok(err && !err.message.includes('S3CRET'), err && err.message);
+    assert.strictEqual(err.message, `${path.basename(process.execPath)} exited with code 3: line 1 | … | line 4 | line 5`);
+});
+
+test('update-project never edits through a symlink in the zip', { skip: spawnSync('zip', ['-v']).status !== 0 && 'zip not installed' }, async () => {
+    const original = "const NPM_PACKAGE_SCOPE = '@wavemaker';\nconst nodeMinVersion = '22.22.3';\n";
+    const outside = path.join(global.rootDir, 'outside-ui-build.js');
+    fs.writeFileSync(outside, original);
+    const src = fs.mkdtempSync(path.join(global.rootDir, 'zip-src-'));
+    fs.writeFileSync(path.join(src, 'pom.xml'), '<wavemaker.app.runtime.ui.version>11.15.5</wavemaker.app.runtime.ui.version>');
+    fs.symlinkSync(outside, path.join(src, 'ui-build.js'));
+    const zip = path.join(src, 'project.zip');
+    spawnSync('zip', ['-q', '-y', zip, 'pom.xml', 'ui-build.js'], { cwd: src });
+    const before = fs.readFileSync(zip);
+    assert.strictEqual(await updateProjectZip(zip, { nodeVersion: '22.23.4' }), false);
+    process.exitCode = 0;
+    assert.strictEqual(fs.readFileSync(outside, 'utf-8'), original);
+    assert.ok(before.equals(fs.readFileSync(zip)));
 });
