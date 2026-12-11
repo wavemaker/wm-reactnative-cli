@@ -130,12 +130,13 @@ async function build(args) {
             }
             result = await ios.invokeiosBuild(args);
         }
-        if (result.errors && result.errors.length) {
+        const errors = result.errors ? [].concat(result.errors).map(e => (e && e.message) || String(e)).filter(Boolean) : [];
+        if (errors.length) {
             logger.error({
                 label: loggerLabel,
-                message: args.platform + ' build failed due to: \n\t' + result.errors.join('\n\t')
+                message: args.platform + ' build failed due to: \n\t' + errors.join('\n\t')
             });
-            taskLogger.fail(args.platform + ' build failed due to: \n\t' + result.errors.join('\n\t'));
+            taskLogger.fail(args.platform + ' build failed due to: \n\t' + errors.join('\n\t'));
         } else if (!result.success) {
             logger.error({
                 label: loggerLabel,
@@ -158,9 +159,9 @@ async function build(args) {
     } catch(e) {
         logger.error({
             label: loggerLabel,
-            message: 'BUILD Failed. Due to :' + e
+            message: 'BUILD Failed. Due to : ' + ((e && e.message) || e)
         });
-        taskLogger.fail('BUILD Failed. Due to :' + e);
+        taskLogger.fail('BUILD Failed. Due to : ' + ((e && e.message) || e));
         return {
             success : false,
             errors: e
