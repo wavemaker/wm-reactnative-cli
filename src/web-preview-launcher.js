@@ -12,7 +12,7 @@ const httpProxy = require('http-proxy');
 const {
     exec
 } = require('./exec');
-const { readAndReplaceFileContent, updateWmRNConfig, isExpoWebPreviewContainer, pipeRequestToUrl, getUiVersion } = require('./utils');
+const { readAndReplaceFileContent, updateWmRNConfig, isExpoWebPreviewContainer, pipeRequestToUrl, getUiVersion, getLocalProjectDir } = require('./utils');
 const { EXPO_SDK_56, MIN_RN_APP_SUPPORT_VERSION } = require('./requirements');
 const telemetry = require('./telemetry');
 const axios = require('axios');
@@ -443,7 +443,7 @@ async function setup(previewUrl, _clean, authToken) {
     taskLogger.setTotal(previewSteps[0].total);
     taskLogger.start(previewSteps[0].start);
     const projectName = await getProjectName(previewUrl);
-    const projectDir = `${global.rootDir}/wm-projects/${projectName.replace(/\s+/g, '_').replace(/\(/g, '_').replace(/\)/g, '_')}`;
+    const projectDir = getLocalProjectDir(projectName);
     if (_clean) {
         clean(projectDir);
     } else {
@@ -572,7 +572,7 @@ async function runWeb(previewUrl, clean, authToken) {
                         }).catch((code) => {
                             logger.error({
                                 label: loggerLabel,
-                                message: `Expo web server exited unexpectedly with code ${code}.`
+                                message: `Expo web server exited unexpectedly: ${code}`
                             });
                         });
                         return waitForPort(webPreviewPort).catch((err) => {

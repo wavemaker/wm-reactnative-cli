@@ -1,13 +1,13 @@
 {
   "name": "@wavemaker/wm-reactnative-cli",
-  "version": "1.9.17",
+  "version": "1.9.18",
   "description": "",
   "main": "index.js",
   "bin": {
     "wm-reactnative": "./index.js"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test test/*.test.js"
   },
   "author": "",
   "license": "ISC",

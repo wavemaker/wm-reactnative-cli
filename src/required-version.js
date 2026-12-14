@@ -1,9 +1,9 @@
-const readline = require('readline');
 const axios = require('axios');
 const chalk = require('chalk');
 const execa = require('execa');
 const semver = require('semver');
 const pkg = require('../package.json');
+const { askYesNo } = require('./ask');
 
 const REQUIRED_DIST_TAG = 'required';
 const REGISTRY = 'https://registry.npmjs.org';
@@ -18,35 +18,31 @@ function shouldSkip(argv) {
     if (hasIgnoreFlag(argv)) {
         return true;
     }
-    return !argv.length || argv.some(a => a === '-h' || a === '--help' || a === '--version');
+    // `check` reports the CLI version itself and `update-project` only edits a zip, so both run on an outdated CLI.
+    const command = argv.find(a => !a.startsWith('-'));
+    return !argv.length || command === 'check' || command === 'update-project'
+        || argv.some(a => a === '-h' || a === '--help' || a === '--version');
 }
 
-async function fetchRequiredVersion() {
+// All dist-tags of this package ({ latest, required, ... }), or null when npm can't be reached.
+async function fetchDistTags() {
     try {
         const url = `${REGISTRY}/-/package/${pkg.name.replace('/', '%2f')}/dist-tags`;
         const res = await axios.get(url, { timeout: LOOKUP_TIMEOUT_MS });
-        const version = res.data && res.data[REQUIRED_DIST_TAG];
-        return semver.valid(version) ? version : null;
+        return res.data && typeof res.data === 'object' ? res.data : null;
     } catch (e) {
         return null;
     }
 }
 
-function isInteractive() {
-    return !!(process.stdin.isTTY && process.stdout.isTTY);
+async function fetchRequiredVersion() {
+    const tags = await fetchDistTags();
+    const version = tags && tags[REQUIRED_DIST_TAG];
+    return semver.valid(version) ? version : null;
 }
 
-function askYesNo(question) {
-    return new Promise(resolve => {
-        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        rl.question(`${chalk.green('?')} ${chalk.bold(question)} ${chalk.dim('(Y/n)')} `, answer => {
-            const a = (answer || '').trim().toLowerCase();
-            resolve(a === '' || a === 'y' || a === 'yes');
-            rl.close();
-        });
-        rl.on('SIGINT', () => rl.close());
-        rl.on('close', () => resolve(false));
-    });
+function isInteractive() {
+    return !!(process.stdin.isTTY && process.stdout.isTTY);
 }
 
 function quoteArg(arg) {
@@ -131,5 +127,8 @@ async function ensureRequiredVersion(argv = process.argv.slice(2)) {
 
 module.exports = {
     ensureRequiredVersion,
+    fetchDistTags,
+    upgradeTo,
+    isInteractive,
     REQUIRED_DIST_TAG
 };

@@ -7,10 +7,33 @@ function isErrorWithoutWarning(v) {
     return lowerV.includes("error") && (!lowerV.includes("warning") && !lowerV.includes("warn"));
 }
 
+class ExecError extends Error {
+    constructor(command, code, stderr) {
+        const lines = stderr.length > 4 ? [stderr[0], '…', ...stderr.slice(-2)] : stderr;
+        const tail = lines.join(' | ');
+        super(`${command} exited with code ${code}${tail ? `: ${tail}` : ''}`);
+        this.name = 'ExecError';
+    }
+    toString() {
+        return this.message;
+    }
+}
+
+// Program name and subcommand only: arguments can hold passwords and paths, and the message reaches telemetry.
+function programName(cmd, args) {
+    const program = args ? cmd : cmd.trim().split(/\s+/)[0];
+    return program.substr(program.lastIndexOf('/') + 1);
+}
+
+function describeCommand(name, args) {
+    return args && /^[a-z][a-z-]*$/.test(args[0]) ? `${name} ${args[0]}` : name;
+}
+
 class OutputPipe {
     constructor(bufferSize, log, loggerLabel) {
         this.output = '';
         this.content = [];
+        this.errorLines = [];
         this.bufferSize = bufferSize || 100;
         this.logOutput = (log !== false);
         this.loggerLabel = loggerLabel;
@@ -24,6 +47,12 @@ class OutputPipe {
                     this.content.shift();
                 }
                 this.content.push(v);
+                if (isErrorType && v.trim()) {
+                    if (this.errorLines.length >= this.bufferSize) {
+                        this.errorLines.shift();
+                    }
+                    this.errorLines.push(v.trim());
+                }
             } else {
                 reminder = v;
             }
@@ -54,7 +83,8 @@ module.exports = {
             });
         }
 
-        const outputPipe = new OutputPipe(100, options && options.log, cmd.substr(cmd.lastIndexOf('/') + 1));
+        const name = programName(cmd, args);
+        const outputPipe = new OutputPipe(100, options && options.log, name);
         const spawn = execa(cmd, args, {...options, env:{...process.env, FORCE_COLOR:'1'}});
         spawn.stdout.on('data', (data) => {
             outputPipe.push(String.fromCharCode.apply(null, new Uint16Array(data)));
@@ -68,7 +98,7 @@ module.exports = {
                 if (code == 0) {
                     resolve(outputPipe.content);
                 } else {
-                    reject(code);
+                    reject(new ExecError(describeCommand(name, args), code, outputPipe.errorLines));
                 }
             });
         });

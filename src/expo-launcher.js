@@ -9,7 +9,7 @@ const httpProxy = require('http-proxy');
 const {
     exec
 } = require('./exec');
-const { readAndReplaceFileContent, updateWmRNConfig, isWindowsOS, isExpoWebPreviewContainer, getDestPathForWindows, pipeRequestToUrl, getUiVersion } = require('./utils');
+const { readAndReplaceFileContent, updateWmRNConfig, isWindowsOS, isExpoWebPreviewContainer, getDestPathForWindows, pipeRequestToUrl, getUiVersion, getLocalProjectDir } = require('./utils');
 const telemetry = require('./telemetry');
 const crypto = require('crypto');
 const {VERSIONS, hasValidExpoVersion, EXPO_SDK_54_0_12, EXPO_SDK_56, MIN_RN_APP_SUPPORT_VERSION} = require('./requirements');
@@ -337,7 +337,7 @@ async function setup(previewUrl, _clean, authToken) {
     taskLogger.start(previewSteps[0].start);
     taskLogger.incrementProgress(0.5);
     const projectName = await getProjectName(previewUrl);
-    const projectDir = `${global.rootDir}/wm-projects/${projectName.replace(/\s+/g, '_').replace(/\(/g, '_').replace(/\)/g, '_')}`;
+    const projectDir = getLocalProjectDir(projectName);
     if (isWindowsOS()) {
         try {
             windowsPreviewDir = await getDestPathForWindows('preview', projectDir);
@@ -590,6 +590,7 @@ module.exports = {
     },
     extendWebPreview: (overrides) => Object.assign(hooks, overrides),
     getWmProjectDir: getWmProjectDir,
+    getProjectName: getProjectName,
     getExpoProjectDir: getExpoProjectDir,
     runExpo: runExpo,
     runAndroid: (previewUrl, clean) => runNative(previewUrl, 'android', clean),
